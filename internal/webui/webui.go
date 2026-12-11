@@ -1520,6 +1520,9 @@ func (w *WebUI) apiAccount(rw http.ResponseWriter, r *http.Request) {
 func (w *WebUI) apiCheckin(rw http.ResponseWriter, r *http.Request, id string) {
 	out, err := w.Mgr.Checkin(r.Context(), id)
 	if err != nil {
+		// 502 的意思只是「这一趟没走通」。为什么没走通要留下：只看那个
+		// 502 是什么也看不出来，日志里有一句才查得动。
+		fmt.Printf("checkin %s: %v\n", id, err)
 		http.Error(rw, err.Error(), http.StatusBadGateway)
 		return
 	}
