@@ -3259,14 +3259,21 @@ func TestARefusedCheckinWhoseRenewalFailsIsNotSignedOut(t *testing.T) {
 //
 // 站点自己出了毛病（500、网络断了），跟这个号的签入没关系。这样的号
 // 不能被推进重登页 —— 那儿收的是站点明说不认的号。
+//
+// 站点答了两次 500 才轮到面板：签到这一路自己会等一秒再问一次（跟聊天
+// 那一路对 5xx 的规矩一样），一次不算什么。
 func TestACheckinThatFailedForAnotherReasonLeavesTheAccountAlone(t *testing.T) {
 	ctx := context.Background()
-	srv, refreshes := checkinSite(t, 0, 1)
+	srv, refreshes := checkinSite(t, 0, 2)
 	m := newTestManager(t, srv)
 	seedCheckinAccount(t, m)
 
-	if _, _, err := m.CheckinRecord(ctx, "acc_01"); err == nil {
+	_, _, err := m.CheckinRecord(ctx, "acc_01")
+	if err == nil {
 		t.Fatal("the check-in was reported as a success")
+	}
+	if !strings.Contains(err.Error(), "the panel could not be read") {
+		t.Errorf("the error = %q, want it to say the panel could not be read", err.Error())
 	}
 	if refreshes.Load() != 0 {
 		t.Errorf("the token was renewed %d times, want 0", refreshes.Load())

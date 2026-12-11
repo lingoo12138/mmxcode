@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -312,5 +313,87 @@ func TestAFailureThatIsNotARefusalIsNotARefusal(t *testing.T) {
 	}
 	if out.Refused {
 		t.Fatalf("the outcome = %+v, want no refusal", out)
+	}
+}
+
+// TestAServerErrorIsAskedAgain says a site having a bad moment is asked
+// once more.
+//
+// 站点自己出了毛病（500）跟这个号没关系：号是好的，站点抽风。网关在聊天
+// 那一路也是这么做的 —— 5xx 等一等，再问它一次。签到这一路以前一次就
+// 放弃了，今天的积分就这么没了。
+func TestAServerErrorIsAskedAgain(t *testing.T) {
+	var panels atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/minimax-cloud/api/v1/signin/status" {
+			t.Errorf("unexpected path %s", r.URL.Path)
+			return
+		}
+		if panels.Add(1) == 1 {
+			w.WriteHeader(http.StatusInternalServerError)
+			w.Write([]byte(`{"error":"the site is having a bad moment"}`))
+			return
+		}
+		w.Write([]byte(panel(3, true)))
+	}))
+	defer srv.Close()
+
+	c := New(testAccountClient(t, srv))
+	out, err := c.Run(context.Background(), "tok", "1234567890")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Outcome != OutcomeDone {
+		t.Fatalf("outcome = %q", out.Outcome)
+	}
+	if panels.Load() != 2 {
+		t.Fatalf("the panel was read %d times, want 2", panels.Load())
+	}
+}
+
+// TestAServerErrorThatKeepsComingIsToldWhichCallFailed says the error
+// says where it came from.
+//
+// 一句「HTTP 500」看不出是什么坏了：面板读不到，还是领积分领不到？两
+// 件事的治法不一样。
+func TestAServerErrorThatKeepsComingIsToldWhichCallFailed(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+		w.Write([]byte(`{"error":"the site is having a bad moment"}`))
+	}))
+	defer srv.Close()
+
+	c := New(testAccountClient(t, srv))
+	_, err := c.Run(context.Background(), "tok", "1234567890")
+	if err == nil {
+		t.Fatal("expected an error")
+	}
+	if !strings.Contains(err.Error(), "the panel could not be read") {
+		t.Fatalf("error = %q", err.Error())
+	}
+}
+
+// TestAFailingClaimSaysSo says a claim that could not be done says so.
+func TestAFailingClaimSaysSo(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/minimax-cloud/api/v1/signin/status":
+			w.Write([]byte(panel(2, true)))
+		case "/minimax-cloud/api/v1/signin/claim":
+			w.WriteHeader(http.StatusInternalServerError)
+			w.Write([]byte(`{"error":"the site is having a bad moment"}`))
+		default:
+			t.Errorf("unexpected path %s", r.URL.Path)
+		}
+	}))
+	defer srv.Close()
+
+	c := New(testAccountClient(t, srv))
+	_, err := c.Run(context.Background(), "tok", "1234567890")
+	if err == nil {
+		t.Fatal("expected an error")
+	}
+	if !strings.Contains(err.Error(), "the claim could not be read") {
+		t.Fatalf("error = %q", err.Error())
 	}
 }

@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"net/http"
 	"sort"
+	"time"
 
 	"github.com/lingoo12138/mmxcode/internal/account"
 	"github.com/lingoo12138/mmxcode/internal/site"
@@ -67,17 +68,24 @@ func New(acc *account.Client) *Client { return &Client{acc: acc} }
 // arrives. The refusal is said out loud in Refused, so that the
 // caller can tell it apart from a site that is merely having a bad
 // moment.
+//
+// 一件事 Run 自己管：站点自己出了毛病（5xx）。那跟这个号没关系 —— 号
+// 是好的，站点抽风 —— 所以过一会儿再问它一次。网关在聊天那一路也是这
+// 么做的（5xx 等一等，再问它一次）。签到是串行的，一千个号就是一千次
+// 等待，所以只等一次、只等一秒。
 func (c *Client) Run(ctx context.Context, access, userID string) (Outcome, error) {
-	if userID == "" {
-		id, err := c.acc.Identity(ctx, access, "")
-		if err != nil {
-			return Outcome{}, err
-		}
-		userID = id.RealUserID
-	}
-	out, err := c.run(ctx, access, userID)
+	out, err := c.trip(ctx, access, userID)
 	if err == nil {
 		return out, nil
+	}
+	if status, ok := account.StatusOf(err); ok && status >= 500 {
+		if !waitCtx(ctx, retryWait) {
+			return Outcome{}, err
+		}
+		out, err = c.trip(ctx, access, userID)
+		if err == nil {
+			return out, nil
+		}
 	}
 	var refused *account.RefusedError
 	if errors.As(err, &refused) || errors.Is(err, upstream.ErrSignInRefused) {
@@ -86,10 +94,45 @@ func (c *Client) Run(ctx context.Context, access, userID string) (Outcome, error
 	return Outcome{}, err
 }
 
+// trip does one whole check-in.
+//
+// 读面板、领积分、报身份，一趟里哪一步坏了，错里就说的是哪一步。
+func (c *Client) trip(ctx context.Context, access, userID string) (Outcome, error) {
+	if userID == "" {
+		id, err := c.acc.Identity(ctx, access, "")
+		if err != nil {
+			return Outcome{}, fmt.Errorf("check-in: the account could not be read: %w", err)
+		}
+		userID = id.RealUserID
+	}
+	return c.run(ctx, access, userID)
+}
+
+// retryWait is how long to wait before asking the site again after it
+// had a bad moment.
+//
+// 一秒上下：站点抽风多半是几秒钟的事，等太久不值当 —— 签到是串行的。
+var retryWait = time.Second
+
+// waitCtx waits, unless the request is over.
+//
+// 客户端走了就不必再等：等着只是白占着站点的一次机会。
+func waitCtx(ctx context.Context, d time.Duration) bool {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
+}
+
 func (c *Client) run(ctx context.Context, access, userID string) (Outcome, error) {
 	raw, err := c.acc.Call(ctx, access, userID, http.MethodGet, site.SigninStatusPath, nil, account.CheckinQuery())
 	if err != nil {
-		return Outcome{}, err
+		// 说清楚是哪一趟坏了：面板读不到，跟领积分领不到，是两件事。
+		return Outcome{}, fmt.Errorf("check-in: the panel could not be read: %w", err)
 	}
 	days, err := parsePanel(raw)
 	if err != nil {
@@ -111,7 +154,7 @@ func (c *Client) run(ctx context.Context, access, userID string) (Outcome, error
 	case 2:
 		claimRaw, err := c.acc.Call(ctx, access, userID, http.MethodPost, site.SigninClaimPath, []byte("{}"), account.CheckinQuery())
 		if err != nil {
-			return Outcome{}, err
+			return Outcome{}, fmt.Errorf("check-in: the claim could not be read: %w", err)
 		}
 		var env struct {
 			Data struct {

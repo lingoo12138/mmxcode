@@ -117,6 +117,21 @@ func isNotFound(err error) bool {
 	return errors.As(err, &se) && se.status == http.StatusNotFound
 }
 
+// StatusOf gives the HTTP status the site answered with.
+//
+// 「站点答了 500」跟「路没通」是两件事：前者是站点自己出了毛病，过一会儿
+// 再问它一次就行；后者是网络断了，等也没用。所以这个状态得从错里拿出来，
+// 让要重试的人能分清。
+//
+// 第二个返回值是「这个错有没有状态」：没有的话就不是站点答的。
+func StatusOf(err error) (int, bool) {
+	var se *statusError
+	if errors.As(err, &se) {
+		return se.status, true
+	}
+	return 0, false
+}
+
 type statusError struct{ status int }
 
 func (e *statusError) Error() string { return "HTTP " + strconv.Itoa(e.status) }
