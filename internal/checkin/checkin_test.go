@@ -371,6 +371,10 @@ func TestAServerErrorThatKeepsComingIsToldWhichCallFailed(t *testing.T) {
 	if !strings.Contains(err.Error(), "the panel could not be read") {
 		t.Fatalf("error = %q", err.Error())
 	}
+	// 站点自己说的话也要在错里：只有状态码，谁也看不出站点答了什么。
+	if !strings.Contains(err.Error(), "the site is having a bad moment") {
+		t.Fatalf("error = %q, want it to say what the site said", err.Error())
+	}
 }
 
 // TestAFailingClaimSaysSo says a claim that could not be done says so.

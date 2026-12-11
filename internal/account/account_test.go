@@ -732,6 +732,52 @@ func TestPlanWindowsEmptyStatusMsg(t *testing.T) {
 	}
 }
 
+// TestCallThatFailsSaysWhatTheSiteSaid says a failure carries the
+// site's own words.
+//
+// 只有状态码的时候，谁也看不出站点答了什么 —— MiniMax 对签到答的那个 500
+// （magpie 的 plugins#2326）就是这样。所以错里要带上站点自己说的话。
+func TestCallThatFailsSaysWhatTheSiteSaid(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+		w.Write([]byte(`{"code":1406011050,"message":"internal error"}`))
+	}))
+	defer srv.Close()
+
+	c := New(testClient(t))
+	c.SetBase(srv.URL, srv.URL)
+	_, err := c.Call(context.Background(), "tok", "1234567890", http.MethodGet, "/v1/whatever", nil, nil)
+	if err == nil {
+		t.Fatal("expected an error")
+	}
+	if !strings.Contains(err.Error(), "HTTP 500") {
+		t.Errorf("the error = %q, want it to say the status", err.Error())
+	}
+	if !strings.Contains(err.Error(), "1406011050") {
+		t.Errorf("the error = %q, want it to say what the site said", err.Error())
+	}
+}
+
+// TestCallThatFailsHidesTheToken says the site's answer does not carry
+// our token back out.
+func TestCallThatFailsHidesTheToken(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+		w.Write([]byte(`{"message":"the token abcdefgh12345678 is no good"}`))
+	}))
+	defer srv.Close()
+
+	c := New(testClient(t))
+	c.SetBase(srv.URL, srv.URL)
+	_, err := c.Call(context.Background(), "abcdefgh12345678", "1234567890", http.MethodGet, "/v1/whatever", nil, nil)
+	if err == nil {
+		t.Fatal("expected an error")
+	}
+	if strings.Contains(err.Error(), "abcdefgh12345678") {
+		t.Errorf("the error = %q, want the token to be hidden", err.Error())
+	}
+}
+
 // TestCallPostNilBody says the body on the wire is what is signed.
 //
 // 签名算的是 "{}"，发出去的也得是 "{}"，不然上游会拒。

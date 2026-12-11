@@ -67,7 +67,7 @@ func (c *Client) Call(ctx context.Context, access, userID, method, path string, 
 		return nil, &RefusedError{Status: resp.StatusCode}
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return nil, &statusError{status: resp.StatusCode}
+		return nil, &statusError{status: resp.StatusCode, said: upstream.Said(raw, access)}
 	}
 	if err := upstream.CheckEnvelope("account", raw); err != nil {
 		return nil, err
@@ -132,9 +132,23 @@ func StatusOf(err error) (int, bool) {
 	return 0, false
 }
 
-type statusError struct{ status int }
+type statusError struct {
+	status int
+	// said is what the site's answer said, when it said anything.
+	said string
+}
 
-func (e *statusError) Error() string { return "HTTP " + strconv.Itoa(e.status) }
+// Error is the error's text.
+//
+// 状态码只是「它答错了」，不是「它说了什么」。MiniMax 对签到答的那个 500
+// （magpie 的 plugins#2326）就是只有状态码能看 —— 所以站点自己说的话也
+// 带上。
+func (e *statusError) Error() string {
+	if e.said == "" {
+		return "HTTP " + strconv.Itoa(e.status)
+	}
+	return "HTTP " + strconv.Itoa(e.status) + ": " + e.said
+}
 
 // parsePlanWindows reads the console's answer as windows.
 //
