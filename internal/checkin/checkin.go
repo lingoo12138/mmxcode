@@ -74,7 +74,14 @@ func New(acc *account.Client) *Client { return &Client{acc: acc} }
 // 么做的（5xx 等一等，再问它一次）。签到是串行的，一千个号就是一千次
 // 等待，所以只等一次、只等一秒。
 func (c *Client) Run(ctx context.Context, access, userID string) (Outcome, error) {
-	out, err := c.trip(ctx, access, userID)
+	if userID == "" {
+		id, err := c.acc.Identity(ctx, access, "")
+		if err != nil {
+			return Outcome{}, fmt.Errorf("check-in: the account could not be read: %w", err)
+		}
+		userID = id.RealUserID
+	}
+	out, err := c.attempt(ctx, access, userID)
 	if err == nil {
 		return out, nil
 	}
@@ -82,10 +89,27 @@ func (c *Client) Run(ctx context.Context, access, userID string) (Outcome, error
 		if !waitCtx(ctx, retryWait) {
 			return Outcome{}, err
 		}
-		out, err = c.trip(ctx, access, userID)
+		out, err = c.attempt(ctx, access, userID)
 		if err == nil {
 			return out, nil
 		}
+	}
+	// 面板读不到，站点却是活的 —— 领积分那一趟可能还好。
+	//
+	// 面板是「这一周七天的日历」，领积分是「今天领没领」：两件事。站点
+	// 坏一件的时候另一件还好，是见过的 —— MiniMax 对 Global 站的签到答
+	// 500（magpie 的 plugins#2326）的时候，炸的正是面板那一趟。
+	//
+	// 所以面板读不到就直接放弃，等于今天的积分白扔。这里直接去问领积分
+	// 那一趟：它自己会说成没领（2）还是领到了（1）。
+	if status, ok := account.StatusOf(err); ok && status >= 500 {
+		out, claimErr := c.claimWithoutThePanel(ctx, access, userID)
+		if claimErr == nil {
+			return out, nil
+		}
+		// 两趟都坏了：两句话都说清楚。只说面板的话，看不出是面板坏了还
+		// 是整个签到都没了 —— 前者还有救，后者只能等 MiniMax。
+		return Outcome{}, fmt.Errorf("%w; the claim could not be read either: %w", err, claimErr)
 	}
 	var refused *account.RefusedError
 	if errors.As(err, &refused) || errors.Is(err, upstream.ErrSignInRefused) {
@@ -94,41 +118,10 @@ func (c *Client) Run(ctx context.Context, access, userID string) (Outcome, error
 	return Outcome{}, err
 }
 
-// trip does one whole check-in.
+// attempt reads the panel and claims today's credits.
 //
-// 读面板、领积分、报身份，一趟里哪一步坏了，错里就说的是哪一步。
-func (c *Client) trip(ctx context.Context, access, userID string) (Outcome, error) {
-	if userID == "" {
-		id, err := c.acc.Identity(ctx, access, "")
-		if err != nil {
-			return Outcome{}, fmt.Errorf("check-in: the account could not be read: %w", err)
-		}
-		userID = id.RealUserID
-	}
-	return c.run(ctx, access, userID)
-}
-
-// retryWait is how long to wait before asking the site again after it
-// had a bad moment.
-//
-// 一秒上下：站点抽风多半是几秒钟的事，等太久不值当 —— 签到是串行的。
-var retryWait = time.Second
-
-// waitCtx waits, unless the request is over.
-//
-// 客户端走了就不必再等：等着只是白占着站点的一次机会。
-func waitCtx(ctx context.Context, d time.Duration) bool {
-	timer := time.NewTimer(d)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-		return false
-	case <-timer.C:
-		return true
-	}
-}
-
-func (c *Client) run(ctx context.Context, access, userID string) (Outcome, error) {
+// 读面板、领积分，一趟里哪一步坏了，错里就说的是哪一步。
+func (c *Client) attempt(ctx context.Context, access, userID string) (Outcome, error) {
 	raw, err := c.acc.Call(ctx, access, userID, http.MethodGet, site.SigninStatusPath, nil, account.CheckinQuery())
 	if err != nil {
 		// 说清楚是哪一趟坏了：面板读不到，跟领积分领不到，是两件事。
@@ -152,43 +145,96 @@ func (c *Client) run(ctx context.Context, access, userID string) (Outcome, error
 	case 4:
 		return Outcome{Outcome: OutcomeIneligible}, nil
 	case 2:
-		claimRaw, err := c.acc.Call(ctx, access, userID, http.MethodPost, site.SigninClaimPath, []byte("{}"), account.CheckinQuery())
+		out, err := c.claim(ctx, access, userID)
 		if err != nil {
 			return Outcome{}, fmt.Errorf("check-in: the claim could not be read: %w", err)
 		}
-		var env struct {
-			Data struct {
-				ClaimResult json.RawMessage `json:"claim_result"`
-				Points      *float64        `json:"points"`
-			} `json:"data"`
-		}
-		if err := json.Unmarshal(claimRaw, &env); err != nil {
-			return Outcome{}, fmt.Errorf("check-in: not JSON: %w", err)
-		}
-		out := Outcome{Outcome: OutcomeDone}
-		if env.Data.Points != nil && *env.Data.Points > 0 {
-			out.Credit = *env.Data.Points
-		}
-		// The claim answers 1 when it claimed now and 2 when the day
-		// was already claimed. Anything else is not a claim: the
-		// reference throws for it, and so does this. A check-in that
-		// is not known is not a check-in that was done.
-		result, ok := claimResult(env.Data.ClaimResult)
-		if !ok {
-			return Outcome{}, fmt.Errorf("check-in: unknown claim_result %s", claimText(env.Data.ClaimResult))
-		}
-		switch result {
-		case 1:
-			out.Outcome = OutcomeClaimed
-			out.Streak = streakFrom(days, indexOf(days, today)-1) + 1
-		case 2:
-			out.Streak = streakFrom(days, indexOf(days, today)-1) + 1
-		default:
-			return Outcome{}, fmt.Errorf("check-in: unknown claim_result %v", result)
-		}
+		out.Streak = streakFrom(days, indexOf(days, today)-1) + 1
 		return out, nil
 	default:
 		return Outcome{Outcome: OutcomeInactive}, nil
+	}
+}
+
+// claim asks for today's credits and says what the answer was.
+//
+// 领积分那一趟自己会说成没领（2）还是领到了（1），还有领了多少。所以面
+// 板读不到的时候，它也能够回答「今天签了没有」。
+func (c *Client) claim(ctx context.Context, access, userID string) (Outcome, error) {
+	raw, err := c.acc.Call(ctx, access, userID, http.MethodPost, site.SigninClaimPath, []byte("{}"), account.CheckinQuery())
+	if err != nil {
+		return Outcome{}, err
+	}
+	var env struct {
+		Data struct {
+			ClaimResult json.RawMessage `json:"claim_result"`
+			Points      *float64        `json:"points"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &env); err != nil {
+		return Outcome{}, fmt.Errorf("not JSON: %w", err)
+	}
+	out := Outcome{Outcome: OutcomeDone}
+	if env.Data.Points != nil && *env.Data.Points > 0 {
+		out.Credit = *env.Data.Points
+	}
+	// The claim answers 1 when it claimed now and 2 when the day
+	// was already claimed. Anything else is not a claim: the
+	// reference throws for it, and so does this. A check-in that
+	// is not known is not a check-in that was done.
+	result, ok := claimResult(env.Data.ClaimResult)
+	if !ok {
+		return Outcome{}, fmt.Errorf("unknown claim_result %s", claimText(env.Data.ClaimResult))
+	}
+	switch result {
+	case 1:
+		out.Outcome = OutcomeClaimed
+	case 2:
+		out.Outcome = OutcomeDone
+	default:
+		return Outcome{}, fmt.Errorf("unknown claim_result %v", result)
+	}
+	return out, nil
+}
+
+// claimWithoutThePanel asks for today's credits without the panel.
+//
+// 面板答 5xx 是站点自己抽风，领积分那一趟可能还是好的。成了就是今天的
+// 积分到手，代价只是不知道连签几天 —— 面板本来就是给这个数的。
+//
+// 面板答 404（那一趟没有了）不来这里：不是站点抽风，是功能没了。
+func (c *Client) claimWithoutThePanel(ctx context.Context, access, userID string) (Outcome, error) {
+	out, err := c.claim(ctx, access, userID)
+	if err != nil {
+		return Outcome{}, err
+	}
+	// 今天签上了 —— 连签几天不知道，但至少一天。
+	out.Streak = 1
+	if out.Outcome == OutcomeClaimed {
+		out.Message = fmt.Sprintf("the panel could not be read, but %v credits were claimed", out.Credit)
+	} else {
+		out.Message = "the panel could not be read, but today was already claimed"
+	}
+	return out, nil
+}
+
+// retryWait is how long to wait before asking the site again after it
+// had a bad moment.
+//
+// 一秒上下：站点抽风多半是几秒钟的事，等太久不值当 —— 签到是串行的。
+var retryWait = time.Second
+
+// waitCtx waits, unless the request is over.
+//
+// 客户端走了就不必再等：等着只是白占着站点的一次机会。
+func waitCtx(ctx context.Context, d time.Duration) bool {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
 	}
 }
 

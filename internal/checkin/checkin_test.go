@@ -401,3 +401,118 @@ func TestAFailingClaimSaysSo(t *testing.T) {
 		t.Fatalf("error = %q", err.Error())
 	}
 }
+
+// TestACheckinWhosePanelIsBrokenStillClaims says the credits are still
+// claimed when the panel cannot be read.
+//
+// 面板是「这一周七天的日历」，领积分是「今天领没领」：两件事。站点坏一
+// 件的时候另一件还好，是见过的 —— MiniMax 对 Global 站的签到答 500
+// （magpie 的 plugins#2326）的时候，炸的正是面板那一趟。
+//
+// 面板读不到就放弃，等于今天的积分白扔。所以面板读不到的时候，直接去问
+// 领积分那一趟：它自己会说成没领（2）还是领到了（1）。
+func TestACheckinWhosePanelIsBrokenStillClaims(t *testing.T) {
+	var claims atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/minimax-cloud/api/v1/signin/status":
+			w.WriteHeader(http.StatusInternalServerError)
+			w.Write([]byte(`{"message":"Something went wrong. Please try again later.","code":1406011050}`))
+		case "/minimax-cloud/api/v1/signin/claim":
+			claims.Add(1)
+			w.Write([]byte(`{"data":{"claim_result":1,"points":25}}`))
+		default:
+			t.Errorf("unexpected path %s", r.URL.Path)
+		}
+	}))
+	defer srv.Close()
+
+	c := New(testAccountClient(t, srv))
+	out, err := c.Run(context.Background(), "tok", "1234567890")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Outcome != OutcomeClaimed {
+		t.Fatalf("outcome = %q, want %q", out.Outcome, OutcomeClaimed)
+	}
+	if out.Credit != 25 {
+		t.Fatalf("credit = %v, want 25", out.Credit)
+	}
+	if claims.Load() != 1 {
+		t.Fatalf("the claim was asked %d times, want 1", claims.Load())
+	}
+}
+
+// TestACheckinWhosePanelIsBrokenAndTodayIsClaimed says a day that was
+// already claimed is said as such.
+func TestACheckinWhosePanelIsBrokenAndTodayIsClaimed(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/minimax-cloud/api/v1/signin/status":
+			w.WriteHeader(http.StatusInternalServerError)
+			w.Write([]byte(`{"message":"Something went wrong. Please try again later.","code":1406011050}`))
+		case "/minimax-cloud/api/v1/signin/claim":
+			w.Write([]byte(`{"data":{"claim_result":2,"points":25}}`))
+		default:
+			t.Errorf("unexpected path %s", r.URL.Path)
+		}
+	}))
+	defer srv.Close()
+
+	c := New(testAccountClient(t, srv))
+	out, err := c.Run(context.Background(), "tok", "1234567890")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Outcome != OutcomeDone {
+		t.Fatalf("outcome = %q, want %q", out.Outcome, OutcomeDone)
+	}
+}
+
+// TestACheckinWhosePanelAndClaimAreBothBroken says both trips are named.
+//
+// 只说面板的话，看不出是面板坏了还是整个签到都没了 —— 这是两回事：前者
+// 还有救，后者只能等 MiniMax。
+func TestACheckinWhosePanelAndClaimAreBothBroken(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+		w.Write([]byte(`{"message":"Something went wrong. Please try again later.","code":1406011050}`))
+	}))
+	defer srv.Close()
+
+	c := New(testAccountClient(t, srv))
+	_, err := c.Run(context.Background(), "tok", "1234567890")
+	if err == nil {
+		t.Fatal("expected an error")
+	}
+	if !strings.Contains(err.Error(), "the panel could not be read") {
+		t.Errorf("error = %q, want it to say the panel could not be read", err.Error())
+	}
+	if !strings.Contains(err.Error(), "the claim could not be read either") {
+		t.Errorf("error = %q, want it to say the claim could not be read either", err.Error())
+	}
+}
+
+// TestACheckinWhosePanelIsGoneDoesNotClaim says a panel that is not
+// there is not asked for the credits.
+//
+// 面板答 404 是那一趟没有了，不是站点抽风 —— 这时候去问领积分是白问。
+func TestACheckinWhosePanelIsGoneDoesNotClaim(t *testing.T) {
+	var claims atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/minimax-cloud/api/v1/signin/claim" {
+			claims.Add(1)
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+
+	c := New(testAccountClient(t, srv))
+	_, err := c.Run(context.Background(), "tok", "1234567890")
+	if err == nil {
+		t.Fatal("expected an error")
+	}
+	if claims.Load() != 0 {
+		t.Fatalf("the claim was asked %d times, want none", claims.Load())
+	}
+}

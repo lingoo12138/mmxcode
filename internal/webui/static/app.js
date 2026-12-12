@@ -382,9 +382,11 @@ const statusNames = {
 function outcomeWords(out) {
   switch (out && out.outcome) {
     case 'claimed':
-      return '领到 ' + (out.credit || 0);
+      // 面板读不到的时候，网关直接去问了领积分那一趟 —— 积分到手了，就是
+      // 不知道连签几天。这种话要说出来，别只摆一个「领到 25」。
+      return out.message || ('领到 ' + (out.credit || 0));
     case 'done':
-      return '今天已经签过了';
+      return out.message || '今天已经签过了';
     case 'ineligible':
       return '这个号不能签';
     case 'inactive':

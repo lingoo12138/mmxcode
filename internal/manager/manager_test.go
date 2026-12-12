@@ -3094,6 +3094,9 @@ const checkinPanel = `{"data":{"days":[
 func checkinSite(t *testing.T, refusals, failures int) (*httptest.Server, *atomic.Int64) {
 	t.Helper()
 	var refreshes, panels atomic.Int64
+	// 站点自己抽风的时候，面板和领积分一起坏 —— 它们是站点的两件事，
+	// 但站点抽风的时候两件都坏。
+	var sick atomic.Bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/oauth2/token":
@@ -3105,15 +3108,23 @@ func checkinSite(t *testing.T, refusals, failures int) (*httptest.Server, *atomi
 			n := int(panels.Add(1))
 			switch {
 			case n <= refusals:
+				sick.Store(true)
 				w.WriteHeader(http.StatusUnauthorized)
 				w.Write([]byte(`{"base_resp":{"status_code":1000048}}`))
 			case n <= refusals+failures:
+				sick.Store(true)
 				w.WriteHeader(http.StatusInternalServerError)
 				w.Write([]byte(`{"error":"the site is having a bad moment"}`))
 			default:
+				sick.Store(false)
 				w.Write([]byte(checkinPanel))
 			}
 		case "/minimax-cloud/api/v1/signin/claim":
+			if sick.Load() {
+				w.WriteHeader(http.StatusInternalServerError)
+				w.Write([]byte(`{"error":"the site is having a bad moment"}`))
+				return
+			}
 			w.Write([]byte(`{"data":{"claim_result":1,"points":25}}`))
 		default:
 			t.Errorf("path = %s", r.URL.Path)
