@@ -202,20 +202,23 @@ func TestTheAccountsWithoutACheckinAskTheDayAtOnce(t *testing.T) {
 // TestTheNumberOfAccountsCheckedInOnADay says how many accounts were
 // checked in on a day.
 //
-// 数的是签过的账号，不管那次签到有没有给积分：签到没给积分也是签了，
-// 后台那个「今日签到」要的是这个数。一个号一天签一次，可补签会再写一
-// 行 —— 一个号还是算一个。
+// 数的是真的签上了的号：签到没给积分也是签了，但「不能签」「今天还不能
+// 签」「签到失败」「没有套餐签不了」都不是签上了 —— 算进去的话，后台那
+// 个「今日签到」会说签了一堆其实没签的号。一个号一天签一次，可补签会
+// 再写一行 —— 一个号还是算一个。
 func TestTheNumberOfAccountsCheckedInOnADay(t *testing.T) {
 	ctx := context.Background()
 	s := openTest(t)
 	makeAccount(t, s, "one")
 	makeAccount(t, s, "two")
 	makeAccount(t, s, "three")
+	makeAccount(t, s, "four")
 	day := "2026-11-18"
 	for _, c := range []Checkin{
 		{AccountID: "one", Day: day, Outcome: "claimed", Credit: 25},
-		{AccountID: "two", Day: day, Outcome: "ineligible"},
-		{AccountID: "three", Day: "2026-11-17", Outcome: "claimed", Credit: 25},
+		{AccountID: "two", Day: day, Outcome: "done"},
+		{AccountID: "three", Day: day, Outcome: "ineligible"},
+		{AccountID: "four", Day: day, Outcome: "not_subscribed"},
 	} {
 		c.CreatedAt = time.Now()
 		if err := s.SaveCheckin(ctx, c); err != nil {

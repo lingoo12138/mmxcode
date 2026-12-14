@@ -389,6 +389,11 @@ function outcomeWords(out) {
       return out.message || '今天已经签过了';
     case 'ineligible':
       return '这个号不能签';
+    case 'not_subscribed':
+      // 国际站的每日签到是订阅用户的福利（MiniMax 的公告，2026-12）：没
+      // 有付费套餐的号签不了，站点用 1406011050 这么答。这不是「签到没
+      // 成」，是这个号签不了 —— 说清楚，人好去订套餐。
+      return '国际站的每日签到只对订阅用户开放 —— 这个号没有付费套餐，签不了';
     case 'inactive':
       return '今天还不能签';
     case 'failed':
@@ -412,6 +417,7 @@ function checkedWord(out) {
     return { word: '已签 ' + (out.streak || 1) + ' 天', cls: 'good' };
   }
   if (o === 'ineligible') return { word: '不能签', cls: '' };
+  if (o === 'not_subscribed') return { word: '不能签', cls: '' };
   if (o === 'inactive') return { word: '今天还不能签', cls: '' };
   if (o === 'failed') return { word: '签到失败', cls: 'bad' };
   return null;

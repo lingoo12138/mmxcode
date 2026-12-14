@@ -108,3 +108,32 @@ func TestSaidOfAnEmptyAnswer(t *testing.T) {
 		t.Errorf("Said = %q, want %q", got, "an empty reply")
 	}
 }
+
+// TestCodeReadsTheCode says the code the answer carried is read.
+//
+// 有些错只有码没有话（MiniMax 对签到答的那个 1406011050 就是这样）：码
+// 就是全部的话，所以它也得读得出来。
+func TestCodeReadsTheCode(t *testing.T) {
+	cases := []struct {
+		body string
+		want int
+		ok   bool
+	}{
+		{`{"code":1406011050}`, 1406011050, true},
+		{`{"message":"boom","code":1406011050}`, 1406011050, true},
+		{`{"error_code":42}`, 42, true},
+		{`{"status_code":1004}`, 1004, true},
+		{`{"base_resp":{"status_code":1004}}`, 1004, true},
+		{`{"statusInfo":{"code":1008}}`, 1008, true},
+		{`{"code":"1406011050"}`, 1406011050, true},
+		{`{"code":0}`, 0, false},
+		{`{"message":"no code here"}`, 0, false},
+		{`not json at all`, 0, false},
+	}
+	for _, c := range cases {
+		got, ok := Code([]byte(c.body))
+		if got != c.want || ok != c.ok {
+			t.Errorf("Code(%s) = %d, %v; want %d, %v", c.body, got, ok, c.want, c.ok)
+		}
+	}
+}

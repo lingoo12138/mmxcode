@@ -126,7 +126,7 @@ type CheckinStep struct {
 	// AccountID is the account.
 	AccountID string
 	// Outcome is what happened: claimed, done, ineligible, inactive,
-	// failed.
+	// failed, not_subscribed.
 	Outcome string
 	// Error is what went wrong, when something did.
 	Error string

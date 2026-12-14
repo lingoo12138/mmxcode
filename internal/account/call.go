@@ -67,7 +67,8 @@ func (c *Client) Call(ctx context.Context, access, userID, method, path string, 
 		return nil, &RefusedError{Status: resp.StatusCode}
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return nil, &statusError{status: resp.StatusCode, said: upstream.Said(raw, access)}
+		code, _ := upstream.Code(raw)
+		return nil, &statusError{status: resp.StatusCode, said: upstream.Said(raw, access), code: code}
 	}
 	if err := upstream.CheckEnvelope("account", raw); err != nil {
 		return nil, err
@@ -136,6 +137,8 @@ type statusError struct {
 	status int
 	// said is what the site's answer said, when it said anything.
 	said string
+	// code is the business code the site's answer carried.
+	code int
 }
 
 // Error is the error's text.
@@ -148,6 +151,20 @@ func (e *statusError) Error() string {
 		return "HTTP " + strconv.Itoa(e.status)
 	}
 	return "HTTP " + strconv.Itoa(e.status) + ": " + e.said
+}
+
+// CodeOf gives the business code the site's answer carried.
+//
+// 有些错只有码没有话（MiniMax 对签到答的那个 1406011050 就是这样）：那
+// 个码就是全部的话，所以它得单独读得出来。
+//
+// 第二个返回值是「这个错有没有码」：没有的话就不是站点答的。
+func CodeOf(err error) (int, bool) {
+	var se *statusError
+	if errors.As(err, &se) && se.code != 0 {
+		return se.code, true
+	}
+	return 0, false
 }
 
 // parsePlanWindows reads the console's answer as windows.

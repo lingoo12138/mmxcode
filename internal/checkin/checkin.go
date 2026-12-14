@@ -27,7 +27,27 @@ const (
 	OutcomeIneligible = "ineligible"
 	OutcomeInactive   = "inactive"
 	OutcomeFailed     = "failed"
+	// OutcomeNotSubscribed says the site will not check this account in
+	// because it has no subscription.
+	//
+	// 国际站的每日签到是订阅用户的福利（MiniMax 的公告，2026-12）：没
+	// 订阅的号签不了，站点用 1406011050 这么答。CN 站还是人人能签。
+	//
+	// 这不是「签到没成」，是「这个号签不了」：等也没用，再问也没用。除
+	// 非它去订了套餐 —— 所以今天就不问它了，明天那趟再问。
+	OutcomeNotSubscribed = "not_subscribed"
 )
+
+// notSubscribedCode is the code MiniMax answers with when an account
+// may not check in.
+//
+// 国际站的每日签到是订阅用户的福利（MiniMax 的公告，2026-12）：没订阅的
+// 号签不了，站点这么答 —— 消息是那句没头没尾的「Something went wrong.
+// Please try again later.」，配的就是这个码。
+//
+// magpie 的 issue plugins#2450 里有四个真号验过：Free 账号在 CN 站签得
+// 成（200），在 Global 站答 500 配这个码。
+const notSubscribedCode = 1406011050
 
 // Outcome is what a check-in gave.
 type Outcome struct {
@@ -118,12 +138,31 @@ func (c *Client) Run(ctx context.Context, access, userID string) (Outcome, error
 	return Outcome{}, err
 }
 
+// notSubscribed says the site refused this account's check-in because
+// it has no subscription.
+//
+// 这个跟「站点抽风」是两回事：抽风等一等再问，这个等也没用 —— 这个号就
+// 是没有套餐。所以这一趟不等，也不去问领积分那一趟。
+func notSubscribed(err error) (Outcome, bool) {
+	code, ok := account.CodeOf(err)
+	if !ok || code != notSubscribedCode {
+		return Outcome{}, false
+	}
+	return Outcome{
+		Outcome: OutcomeNotSubscribed,
+		Message: "the Global site's daily check-in is for subscribers; this account cannot check in (MiniMax said code 1406011050)",
+	}, true
+}
+
 // attempt reads the panel and claims today's credits.
 //
 // 读面板、领积分，一趟里哪一步坏了，错里就说的是哪一步。
 func (c *Client) attempt(ctx context.Context, access, userID string) (Outcome, error) {
 	raw, err := c.acc.Call(ctx, access, userID, http.MethodGet, site.SigninStatusPath, nil, account.CheckinQuery())
 	if err != nil {
+		if out, ok := notSubscribed(err); ok {
+			return out, nil
+		}
 		// 说清楚是哪一趟坏了：面板读不到，跟领积分领不到，是两件事。
 		return Outcome{}, fmt.Errorf("check-in: the panel could not be read: %w", err)
 	}
@@ -147,6 +186,9 @@ func (c *Client) attempt(ctx context.Context, access, userID string) (Outcome, e
 	case 2:
 		out, err := c.claim(ctx, access, userID)
 		if err != nil {
+			if o, ok := notSubscribed(err); ok {
+				return o, nil
+			}
 			return Outcome{}, fmt.Errorf("check-in: the claim could not be read: %w", err)
 		}
 		out.Streak = streakFrom(days, indexOf(days, today)-1) + 1

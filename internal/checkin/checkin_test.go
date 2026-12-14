@@ -402,6 +402,40 @@ func TestAFailingClaimSaysSo(t *testing.T) {
 	}
 }
 
+// TestACheckinThatMiniMaxRefusesBecauseThereIsNoSubscription says the
+// account is told it cannot check in.
+//
+// 国际站的每日签到现在是订阅用户的福利（MiniMax 的公告，2026-12；magpie
+// 的 issue plugins#2450 里有四个真号验过）：没订阅的号签不了，站点用
+// 1406011050 这么答。CN 站还是人人能签。
+//
+// 这跟「站点抽风」是两回事：抽风要等一等再问，这个等也没用 —— 这个号就
+// 是没有套餐。所以不等，也不去问领积分那一趟。
+func TestACheckinThatMiniMaxRefusesBecauseThereIsNoSubscription(t *testing.T) {
+	var calls atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(http.StatusInternalServerError)
+		w.Write([]byte(`{"message":"Something went wrong. Please try again later.","code":1406011050}`))
+	}))
+	defer srv.Close()
+
+	c := New(testAccountClient(t, srv))
+	out, err := c.Run(context.Background(), "tok", "1234567890")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Outcome != OutcomeNotSubscribed {
+		t.Fatalf("outcome = %q, want %q", out.Outcome, OutcomeNotSubscribed)
+	}
+	if !strings.Contains(out.Message, "subscriber") {
+		t.Errorf("message = %q, want it to say the check-in is for subscribers", out.Message)
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("the site was asked %d times, want 1 (no retry, no claim)", calls.Load())
+	}
+}
+
 // TestACheckinWhosePanelIsBrokenStillClaims says the credits are still
 // claimed when the panel cannot be read.
 //
@@ -417,7 +451,7 @@ func TestACheckinWhosePanelIsBrokenStillClaims(t *testing.T) {
 		switch r.URL.Path {
 		case "/minimax-cloud/api/v1/signin/status":
 			w.WriteHeader(http.StatusInternalServerError)
-			w.Write([]byte(`{"message":"Something went wrong. Please try again later.","code":1406011050}`))
+			w.Write([]byte(`{"message":"Something went wrong. Please try again later.","code":1406011999}`))
 		case "/minimax-cloud/api/v1/signin/claim":
 			claims.Add(1)
 			w.Write([]byte(`{"data":{"claim_result":1,"points":25}}`))
@@ -450,7 +484,7 @@ func TestACheckinWhosePanelIsBrokenAndTodayIsClaimed(t *testing.T) {
 		switch r.URL.Path {
 		case "/minimax-cloud/api/v1/signin/status":
 			w.WriteHeader(http.StatusInternalServerError)
-			w.Write([]byte(`{"message":"Something went wrong. Please try again later.","code":1406011050}`))
+			w.Write([]byte(`{"message":"Something went wrong. Please try again later.","code":1406011999}`))
 		case "/minimax-cloud/api/v1/signin/claim":
 			w.Write([]byte(`{"data":{"claim_result":2,"points":25}}`))
 		default:
@@ -476,7 +510,7 @@ func TestACheckinWhosePanelIsBrokenAndTodayIsClaimed(t *testing.T) {
 func TestACheckinWhosePanelAndClaimAreBothBroken(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
-		w.Write([]byte(`{"message":"Something went wrong. Please try again later.","code":1406011050}`))
+		w.Write([]byte(`{"message":"Something went wrong. Please try again later.","code":1406011999}`))
 	}))
 	defer srv.Close()
 

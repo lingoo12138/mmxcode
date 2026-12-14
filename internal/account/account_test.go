@@ -756,6 +756,11 @@ func TestCallThatFailsSaysWhatTheSiteSaid(t *testing.T) {
 	if !strings.Contains(err.Error(), "1406011050") {
 		t.Errorf("the error = %q, want it to say what the site said", err.Error())
 	}
+	// 有些错只有码没有话。码得单独读得出来。
+	code, ok := CodeOf(err)
+	if !ok || code != 1406011050 {
+		t.Errorf("CodeOf = %d, %v; want 1406011050, true", code, ok)
+	}
 }
 
 // TestCallThatFailsHidesTheToken says the site's answer does not carry

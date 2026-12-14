@@ -102,6 +102,69 @@ func Said(body []byte, access string) string {
 	return out
 }
 
+// Code reads the business code the answer carried.
+//
+// 有些错只有码没有话（MiniMax 对签到答的那个 1406011050 就是这样）：码
+// 就是全部的话，所以它也得读得出来。跟 Said 读的是同样的那几个地方，次序
+// 也一样：一个码是 0 的时候不是码（那是「没出错」）。
+func Code(body []byte) (int, bool) {
+	var env struct {
+		Code       codeNumber `json:"code"`
+		ErrorCode  codeNumber `json:"error_code"`
+		StatusCode codeNumber `json:"status_code"`
+		BaseResp   *struct {
+			StatusCode codeNumber `json:"status_code"`
+		} `json:"base_resp"`
+		StatusInfo *struct {
+			Code codeNumber `json:"code"`
+		} `json:"statusInfo"`
+	}
+	if json.Unmarshal(body, &env) != nil {
+		return 0, false
+	}
+	for _, n := range []codeNumber{env.Code, env.ErrorCode, env.StatusCode} {
+		if n.set {
+			return n.value, n.value != 0
+		}
+	}
+	if env.BaseResp != nil && env.BaseResp.StatusCode.set {
+		return env.BaseResp.StatusCode.value, env.BaseResp.StatusCode.value != 0
+	}
+	if env.StatusInfo != nil && env.StatusInfo.Code.set {
+		return env.StatusInfo.Code.value, env.StatusInfo.Code.value != 0
+	}
+	return 0, false
+}
+
+// codeNumber is a code the answer carried, as a number or as its text.
+//
+// 站点有时候把码写成字符串 —— 「1406011050」和 1406011050 是同一个码。
+type codeNumber struct {
+	value int
+	set   bool
+}
+
+// UnmarshalJSON reads the code, or notes that there is none.
+func (n *codeNumber) UnmarshalJSON(b []byte) error {
+	s := strings.TrimSpace(string(b))
+	if s == "" || s == "null" {
+		return nil
+	}
+	if strings.HasPrefix(s, `"`) {
+		var text string
+		if json.Unmarshal(b, &text) != nil {
+			return nil
+		}
+		s = strings.TrimSpace(text)
+	}
+	v, err := strconv.Atoi(s)
+	if err != nil {
+		return nil
+	}
+	n.value, n.set = v, true
+	return nil
+}
+
 // saidMax is how long the words of a reply may be.
 const saidMax = 200
 

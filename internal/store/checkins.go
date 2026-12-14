@@ -89,15 +89,15 @@ func (s *Store) DayCheckins(ctx context.Context, day string) ([]CheckinCredit, e
 
 // CountDayCheckins counts the accounts that were checked in on a day.
 //
-// 数的是账号，不是签到的次数：一天签一次，签到表里也只有那一行，可补签
-// 会再写一行 —— 一个号还是算一个。
+// 数的是真的签上了的号：claimed（签到了）和 done（今天已经签过）。
 //
-// DayCheckins 数的是给了积分的那些。这里数的是签过的：签到没给积分也是
-// 签了，后台的「今日签到」要的是这个。
+// 「不能签」「今天还不能签」「签到失败」「没有套餐签不了」都不是签上了：
+// 算进去的话，后台那个「今日签到」会说签了一堆其实没签的号。一个号一天
+// 签一次，可补签会再写一行 —— 一个号还是算一个。
 func (s *Store) CountDayCheckins(ctx context.Context, day string) (int, error) {
 	var n int
 	err := s.db.QueryRowContext(ctx,
-		`SELECT COUNT(DISTINCT account_id) FROM checkins WHERE day = ?`, day).Scan(&n)
+		`SELECT COUNT(DISTINCT account_id) FROM checkins WHERE day = ? AND outcome IN ('claimed', 'done')`, day).Scan(&n)
 	if err != nil {
 		return 0, fmt.Errorf("the number of accounts checked in on %s: %w", day, err)
 	}
