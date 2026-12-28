@@ -7,6 +7,10 @@
       title="给今天还没签到的号补签（服务器 00:00 没开着、那趟跑了一半、号是后来加的，都是这种）">
       <svg class="ic ic-sm" aria-hidden="true"><use href="/static/icons.svg#refresh"/></svg><span>补签</span>
     </button>
+    <button type="button" class="btn" id="export-all"
+      title="把账号导成一个文件。文件里是明文的邮箱、密码、cookie 和令牌 —— 它就是一把能登进去的钥匙">
+      <svg class="ic ic-sm" aria-hidden="true"><use href="/static/icons.svg#download"/></svg><span>导出全部</span>
+    </button>
     <a class="btn" href="/import"><svg class="ic ic-sm" aria-hidden="true"><use href="/static/icons.svg#upload"/></svg><span>导入</span></a>
     <a class="btn primary" href="/login"><svg class="ic ic-sm" aria-hidden="true"><use href="/static/icons.svg#login"/></svg><span>登录新账号</span></a>
   </div>
@@ -87,6 +91,7 @@
   <span class="spacer"></span>
   <button type="button" class="small" id="bulk-checkin">批量签到</button>
   <button type="button" class="small" id="bulk-group">批量设出口组</button>
+  <button type="button" class="small" id="bulk-export">导出选中</button>
   <button type="button" class="small danger" id="bulk-delete">批量删除</button>
   <button type="button" class="small" id="bulk-cancel">取消</button>
 </div>

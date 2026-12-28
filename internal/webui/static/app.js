@@ -856,6 +856,15 @@ function compare(a, b) {
     });
   }
 
+  const exportPicked = document.getElementById('bulk-export');
+  if (exportPicked) {
+    exportPicked.addEventListener('click', () => {
+      const ids = pickedIDs();
+      if (!ids.length) return;
+      askExport(ids.length, '/api/accounts/export?ids=' + encodeURIComponent(ids.join(',')));
+    });
+  }
+
   const remove = document.getElementById('bulk-delete');
   if (remove) {
     remove.addEventListener('click', () => {
@@ -878,6 +887,29 @@ function compare(a, b) {
     });
   }
 })();
+
+// 导出：把账号导成一个文件。
+//
+// 导出的那一份是明文的邮箱、密码、cookie 和令牌：它就是一把能登进去的钥
+// 匙。得让人知道自己在做什么，所以先问一句。
+document.addEventListener('click', (ev) => {
+  const all = ev.target.closest('#export-all');
+  if (!all) return;
+  ev.preventDefault();
+  askExport(0, '/api/accounts/export');
+});
+
+// askExport asks before it exports, and then goes to the file.
+//
+// 问的是「导出去的是明文凭据」：这句话不说，人以为导出的只是账号名。
+function askExport(howMany, href) {
+  const lead = howMany
+    ? '选中的 ' + howMany + ' 个账号。文件里是明文的邮箱、密码、cookie 和令牌 —— 它就是一把能登进去的钥匙。'
+    : '所有账号。文件里是明文的邮箱、密码、cookie 和令牌 —— 它就是一把能登进去的钥匙。';
+  confirmCard('导出账号？', lead, '导出', async () => {
+    window.location.href = href;
+  });
+}
 
 // confirmCard 用自己的框问一句。
 //
@@ -1727,6 +1759,17 @@ function sayImport(text) {
   if (live) live.textContent = text;
 }
 
+// routeName 说这一行是哪条路进来的。
+//
+// 会话是拿 cookie 登的，密码是拿密码登的，令牌是令牌已经在手。别的阶段
+// 是失败停在某一步上：那一栏空着。
+function routeName(stage) {
+  if (stage === 'session') return '会话';
+  if (stage === 'password') return '密码';
+  if (stage === 'token') return '令牌';
+  return '';
+}
+
 function showImportResults(run) {
   const table = document.getElementById('import-results');
   if (!table) return;
@@ -1742,7 +1785,7 @@ function showImportResults(run) {
     // 整趟没成的那一行不是账号：它写的是「整趟」，不是「失败」——不然
     // 表里有一个「失败」，而上面那句说的是「失败 0」，两处对不上。
     const label = r.whole ? '整趟' : (r.ok ? '成功' : '失败');
-    const cells = [r.email, label, r.message || ''];
+    const cells = [r.email, routeName(r.stage), label, r.message || ''];
     for (const c of cells) {
       const td = document.createElement('td');
       td.textContent = c;

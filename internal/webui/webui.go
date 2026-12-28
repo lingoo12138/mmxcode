@@ -80,6 +80,10 @@ type WebUI struct {
 	// page and the command share one task, and so that a test can
 	// stand in for the network.
 	Import func(ctx context.Context, recs []portability.Record) ([]provision.Result, error)
+	// Export writes the accounts out as a file. It is a field so that
+	// the caller decides how, and so that a test can do it without a
+	// database.
+	Export func(ctx context.Context, ids []string) ([]portability.Record, error)
 	// Relogin signs the accounts that need a sign-in in again.
 	Relogin func(ctx context.Context) (manager.ReloginResult, error)
 	// ReloginOne signs one account in again.
@@ -244,6 +248,9 @@ func (w *WebUI) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		return
 	case "/api/accounts":
 		w.apiAccounts(rw, r)
+		return
+	case "/api/accounts/export":
+		w.apiAccountsExport(rw, r)
 		return
 	case "/api/accounts/poll":
 		w.apiPoll(rw, r)
@@ -997,6 +1004,37 @@ func (w *WebUI) apiAccounts(rw http.ResponseWriter, r *http.Request) {
 		writeJSON(rw, d)
 	default:
 		rw.WriteHeader(http.StatusMethodNotAllowed)
+	}
+}
+
+// apiAccountsExport writes the accounts out as a JSON Lines file.
+//
+// 导出的那一份是明文：邮箱、密码、cookie、令牌都在里面。它就是一把能登
+// 进去的钥匙，得放在只有自己能读的地方。
+//
+// 给 ids 就只导那几个，不给就全导。
+func (w *WebUI) apiAccountsExport(rw http.ResponseWriter, r *http.Request) {
+	if w.Export == nil {
+		http.Error(rw, "这个网关没有导出", http.StatusNotImplemented)
+		return
+	}
+	var ids []string
+	for _, part := range strings.Split(r.URL.Query().Get("ids"), ",") {
+		if id := strings.TrimSpace(part); id != "" {
+			ids = append(ids, id)
+		}
+	}
+	out, err := w.Export(r.Context(), ids)
+	if err != nil {
+		http.Error(rw, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	rw.Header().Set("Content-Type", "application/x-ndjson; charset=utf-8")
+	rw.Header().Set("Content-Disposition", `attachment; filename="mmxcode-accounts.jsonl"`)
+	rw.WriteHeader(http.StatusOK)
+	if err := portability.Write(rw, out); err != nil {
+		// 文件已经开始了，写到哪儿算哪儿：头已经发出去了，说不了别的。
+		log.Printf("export: %v", err)
 	}
 }
 
@@ -1959,14 +1997,19 @@ func (w *WebUI) reloginData(ctx context.Context) (map[string]any, error) {
 		if err != nil {
 			return nil, err
 		}
-		// 存着的密码是加密的，可它也不该到页面上：这里只说这个账号
-		// 还能不能自己登回去。
-		if cipher != "" {
+		cookie, err := w.Store.Cookie(ctx, a.ID)
+		if err != nil {
+			return nil, err
+		}
+		// 存着的密码和 cookie 是加密的，可它们也不该到页面上：这里只说
+		// 这个账号还能不能自己登回去。有 cookie 也算数：cookie 是会话，
+		// 它跳过密码那一步。
+		if cipher != "" || cookie != "" {
 			can++
 		}
 		out = append(out, map[string]any{
 			"ID": a.ID, "Name": a.Name, "Email": a.Email,
-			"Why": loginWhy(a), "Error": a.LastError, "Can": cipher != "",
+			"Why": loginWhy(a), "Error": a.LastError, "Can": cipher != "" || cookie != "",
 		})
 	}
 	return map[string]any{"Accounts": out, "Can": can}, nil

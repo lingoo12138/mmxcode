@@ -102,9 +102,11 @@ if (!page.status.textContent.includes('失败 0')) {
 
 // 表里那一行写的是「整趟」，不是「失败」：上面那句说的是「失败 0」，
 // 表里再有一个「失败」，两处对不上，人不知道该信哪个。
+//
+// 那一行的第二栏是路线（会话、密码、令牌），第三栏才是结果。
 const wholeRow = page.table.cells[page.table.cells.length - 1];
-if (!wholeRow || wholeRow[1] !== '整趟') {
-  console.error('the whole-run row is labelled ' + JSON.stringify(wholeRow && wholeRow[1]) +
+if (!wholeRow || wholeRow[2] !== '整趟') {
+  console.error('the whole-run row is labelled ' + JSON.stringify(wholeRow && wholeRow[2]) +
     ', want 整趟');
   process.exit(1);
 }
@@ -117,9 +119,23 @@ context.showImportResults({
   results: '[{"email":"a@example.com","ok":false,"message":"the password is wrong"}]',
 });
 const accountRow = page.table.cells[page.table.cells.length - 1];
-if (!accountRow || accountRow[1] !== '失败') {
-  console.error('the account row is labelled ' + JSON.stringify(accountRow && accountRow[1]) +
+if (!accountRow || accountRow[2] !== '失败') {
+  console.error('the account row is labelled ' + JSON.stringify(accountRow && accountRow[2]) +
     ', want 失败');
+  process.exit(1);
+}
+
+// 走的是哪条路也要在表里：会话那条路登进来的号，说得出它是哪条路。
+page.table.cells = [];
+context.showImportResults({
+  ok: 1,
+  failed: 0,
+  results: '[{"email":"a@example.com","ok":true,"stage":"session","message":""}]',
+});
+const sessionRow = page.table.cells[page.table.cells.length - 1];
+if (!sessionRow || sessionRow[1] !== '会话') {
+  console.error('the session row says ' + JSON.stringify(sessionRow && sessionRow[1]) +
+    ', want 会话');
   process.exit(1);
 }
 

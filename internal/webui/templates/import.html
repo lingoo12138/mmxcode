@@ -1,6 +1,6 @@
 {{define "content"}}
 <div class="page-head">
-  <p class="lead">批量导入：清单每行一个账号，写成 <code>邮箱|密码</code>；<code>#</code> 开头的是注释。</p>
+  <p class="lead">批量导入：清单每行一个账号。老写法是 <code>邮箱|密码</code>；新写法是每行一个 JSON，可以带 <code>cookie</code> 或者 <code>access_token</code>。<code>#</code> 开头的是注释。</p>
   {{if .PasswordNote}}
   <p class="note">{{.PasswordNote}}</p>
   {{end}}
@@ -47,7 +47,7 @@
 <div class="table-wrap" id="import-results" hidden>
 <table>
 <caption class="sr-only">这一次导入的结果</caption>
-<thead><tr><th scope="col">账号</th><th scope="col">结果</th><th scope="col">说明</th></tr></thead>
+<thead><tr><th scope="col">账号</th><th scope="col">路线</th><th scope="col">结果</th><th scope="col">说明</th></tr></thead>
 <tbody></tbody>
 </table>
 </div>

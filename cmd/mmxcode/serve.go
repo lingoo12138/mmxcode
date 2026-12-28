@@ -134,6 +134,13 @@ func (e *env) wireImport(ui *webui.WebUI) {
 		}
 		return runner.Run(ctx, recs)
 	}
+	ui.Export = func(ctx context.Context, ids []string) ([]portability.Record, error) {
+		key, err := exportKey()
+		if err != nil {
+			return nil, err
+		}
+		return portability.Export(ctx, e.store, key, ids)
+	}
 	ui.Relogin = func(ctx context.Context) (manager.ReloginResult, error) {
 		return e.mgr.ReloginAll(ctx, e.cfg.Batch.Relogin.MaxAccounts)
 	}
