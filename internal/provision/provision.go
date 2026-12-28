@@ -1,8 +1,9 @@
 // Package provision brings accounts in.
 //
-// It reads a list of "email|password" lines and, for each of them,
-// runs the whole chain: sign in to the account site, approve a device
-// code with that session, and put the account in the database.
+// It reads a list of accounts -- a file of "email|password" lines, or
+// the newer JSON lines that carry a cookie or a token -- and, for
+// each of them, runs the chain: sign in to the account site, approve a
+// device code with that session, and put the account in the database.
 //
 // One account at a time. The site is watching, and a hundred logins
 // in a second is how a person gets noticed.
@@ -13,9 +14,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"strings"
 	"time"
+
+	"github.com/lingoo12138/mmxcode/internal/portability"
 )
 
 // Stage is where an account's import stopped.
@@ -29,6 +30,11 @@ const (
 	StageProbe Stage = "probe"
 	// StagePassword is signing in with the password.
 	StagePassword Stage = "password"
+	// StageSession is signing in with a session cookie.
+	//
+	// 这一条路绕开了密码那一步：cookie 是别的机器登出来的，它带着会话，
+	// 站点认它。
+	StageSession Stage = "session"
 	// StageApprove is approving the device code.
 	StageApprove Stage = "approve"
 	// StageToken is turning the code into a token.
@@ -36,74 +42,6 @@ const (
 	// StageStore is putting the account in the database.
 	StageStore Stage = "store"
 )
-
-// Entry is one account from the list.
-type Entry struct {
-	// Email is the account's email.
-	Email string
-	// Password is the account's password.
-	Password string
-	// Line is the line it was on, for the messages.
-	Line int
-}
-
-// BadLine is a line of the list that is not an account.
-type BadLine struct {
-	// Line is the line it was on.
-	Line int
-	// Text is the line itself, with the password taken off it.
-	Text string
-	// Reason says what is wrong with it.
-	Reason string
-}
-
-// Parse reads the list.
-//
-// One account per line: "email|password". A line that starts with a
-// "#" is a comment and an empty line is skipped. Everything after the
-// first "|" is the password, so a password may contain a "|".
-//
-// An email that is already in the list is skipped: the second one is
-// said to be a line that is not an account.
-func Parse(r io.Reader) ([]Entry, []BadLine) {
-	var entries []Entry
-	var bad []BadLine
-	raw, err := io.ReadAll(r)
-	if err != nil {
-		return nil, []BadLine{{Line: 0, Reason: err.Error()}}
-	}
-	seen := map[string]bool{}
-	for i, line := range strings.Split(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n") {
-		n := i + 1
-		text := strings.TrimSpace(line)
-		if text == "" || strings.HasPrefix(text, "#") {
-			continue
-		}
-		at := strings.Index(text, "|")
-		if at < 0 {
-			bad = append(bad, BadLine{Line: n, Text: mask(text), Reason: "没有密码"})
-			continue
-		}
-		email := strings.TrimSpace(text[:at])
-		password := text[at+1:]
-		if !looksLikeEmail(email) {
-			bad = append(bad, BadLine{Line: n, Text: mask(text), Reason: "不像邮箱"})
-			continue
-		}
-		if password == "" {
-			bad = append(bad, BadLine{Line: n, Text: mask(email), Reason: "没有密码"})
-			continue
-		}
-		key := strings.ToLower(email)
-		if seen[key] {
-			bad = append(bad, BadLine{Line: n, Text: email, Reason: "已有这个账号"})
-			continue
-		}
-		seen[key] = true
-		entries = append(entries, Entry{Email: email, Password: password, Line: n})
-	}
-	return entries, bad
-}
 
 // Result is what happened to one account.
 type Result struct {
@@ -125,6 +63,22 @@ type Result struct {
 	// 所以它不算进「失败了几个账号」里——一个账号都没处理的这一趟，失败
 	// 的账号数就是零。
 	Whole bool `json:"whole,omitempty"`
+}
+
+// RouteName says which way the account came in, in words.
+//
+// 结果里的阶段就是走的那条路：会话（cookie）、密码、令牌（令牌已经在
+// 手）。别的阶段是失败停在某一步上：那一步是 read、probe、approve 那些。
+func (r Result) RouteName() string {
+	switch r.Stage {
+	case StageSession:
+		return "会话"
+	case StagePassword:
+		return "密码"
+	case StageToken:
+		return "令牌"
+	}
+	return ""
 }
 
 // Error is an import failure and what to do about it.
@@ -177,7 +131,7 @@ func (e *Error) Error() string {
 // that a test can bring an account in without a network.
 type Importer struct {
 	// Import signs the account in and puts it in the database.
-	Import func(ctx context.Context, email, password string) (Result, error)
+	Import func(ctx context.Context, rec portability.Record) (Result, error)
 }
 
 // Runner runs a batch.
@@ -210,19 +164,19 @@ func backoffWait(attempt int) time.Duration {
 	return backoff[attempt]
 }
 
-// Run brings in every entry and gives back what happened to each.
+// Run brings in every record and gives back what happened to each.
 //
 // One account does not stop the rest: a wrong password says nothing
 // about the next one.
 //
 // The error is only for the run itself stopping -- the context was
 // cancelled. An account that failed is a result, not an error.
-func (r *Runner) Run(ctx context.Context, entries []Entry) ([]Result, error) {
+func (r *Runner) Run(ctx context.Context, recs []portability.Record) ([]Result, error) {
 	if r.Importer == nil || r.Importer.Import == nil {
 		return nil, errors.New("provision: 没有导入器")
 	}
 	var out []Result
-	for i, e := range entries {
+	for i, rec := range recs {
 		if err := ctx.Err(); err != nil {
 			return out, err
 		}
@@ -231,7 +185,7 @@ func (r *Runner) Run(ctx context.Context, entries []Entry) ([]Result, error) {
 				return out, err
 			}
 		}
-		out = append(out, r.one(ctx, e))
+		out = append(out, r.one(ctx, rec))
 		// The account may have been cut short half way through, and
 		// the context is checked once more here: a run that was cut
 		// short must say so, even when the account it was cut short
@@ -252,34 +206,34 @@ func (r *Runner) Run(ctx context.Context, entries []Entry) ([]Result, error) {
 // 整条链重来是「重登」那个动作的事（mmxcode relogin、调度器）：账号已经
 // 在池子里、令牌掉了，才轮到它。导入的时候账号还没进池子，没有「重登」
 // 可言。
-func (r *Runner) one(ctx context.Context, e Entry) Result {
-	res, err := r.Importer.Import(ctx, e.Email, e.Password)
+func (r *Runner) one(ctx context.Context, rec portability.Record) Result {
+	res, err := r.Importer.Import(ctx, rec)
 	if err == nil {
 		if res.Email == "" {
-			res.Email = e.Email
+			res.Email = rec.Email
 		}
 		return res
 	}
 	var pe *Error
 	if !errors.As(err, &pe) || !pe.Restart {
-		return resultOf(e, err)
+		return resultOf(rec, err)
 	}
 	// 设备码废了：换一张新码，整条链再来一次。就这一次。
-	res, err = r.Importer.Import(ctx, e.Email, e.Password)
+	res, err = r.Importer.Import(ctx, rec)
 	if err == nil {
 		if res.Email == "" {
-			res.Email = e.Email
+			res.Email = rec.Email
 		}
 		return res
 	}
-	out := resultOf(e, err)
+	out := resultOf(rec, err)
 	out.Message = "换了设备码再来一次还是不成：" + out.Message
 	return out
 }
 
 // resultOf turns an error into a result.
-func resultOf(e Entry, err error) Result {
-	res := Result{Email: e.Email}
+func resultOf(rec portability.Record, err error) Result {
+	res := Result{Email: rec.Email}
 	var pe *Error
 	if errors.As(err, &pe) {
 		res.Stage = pe.Stage
@@ -307,35 +261,7 @@ func (r *Runner) wait(ctx context.Context, d time.Duration) error {
 	}
 }
 
-// looksLikeEmail says whether a string could be an email.
-//
-// It is not a full check: the site is the one that says whether the
-// account is there.
-func looksLikeEmail(s string) bool {
-	at := strings.Index(s, "@")
-	if at <= 0 || at == len(s)-1 {
-		return false
-	}
-	if strings.ContainsAny(s, " \t") {
-		return false
-	}
-	return strings.Contains(s[at+1:], ".")
-}
-
-// mask hides the password of a line that could not be read.
-//
-// The text of a bad line goes into the database's import-run log and
-// into the terminal, so a password must not be in it.
-func mask(text string) string {
-	at := strings.Index(text, "|")
-	if at < 0 {
-		return text
-	}
-	return text[:at] + "|***"
-}
-
-// ResultsJSON turns the results into the text the database keeps.
-//
+// ResultsJSON turns the results into the text the database keeps.//
 // 没有结果的时候给的是 `[]`，不是 `null`：页面上那个脚本
 // `JSON.parse(run.results || '[]')` 解析 `null` 是成的，出来的是
 // `null`，接着 `for (const r of results)` 就炸了——一整趟导入失败的

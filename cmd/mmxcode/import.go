@@ -18,6 +18,7 @@ import (
 	"github.com/lingoo12138/mmxcode/internal/account"
 	"github.com/lingoo12138/mmxcode/internal/manager"
 	"github.com/lingoo12138/mmxcode/internal/oauth"
+	"github.com/lingoo12138/mmxcode/internal/portability"
 	"github.com/lingoo12138/mmxcode/internal/provision"
 	"github.com/lingoo12138/mmxcode/internal/secret"
 	"github.com/lingoo12138/mmxcode/internal/site"
@@ -81,7 +82,7 @@ func runImport(ctx context.Context, e *env, out io.Writer, file string, interval
 	if err != nil {
 		return err
 	}
-	entries, bad := provision.Parse(bytes.NewReader(raw))
+	entries, bad := portability.Parse(bytes.NewReader(raw))
 	fmt.Fprintf(out, "读入 %d 个账号。\n", len(entries))
 	for _, b := range bad {
 		// 坏行的那句话里没有密码：清单的解析器把密码摘掉了，
@@ -239,9 +240,9 @@ func (e *env) runner(interval time.Duration, keeper func(string) (string, error)
 	}
 	return &provision.Runner{
 		Importer: &provision.Importer{
-			Import: func(ctx context.Context, email, password string) (provision.Result, error) {
+			Import: func(ctx context.Context, rec portability.Record) (provision.Result, error) {
 				chain := e.chain(e.egr.Resolve(store.Account{}), keeper)
-				return chain.Import(ctx, email, password)
+				return chain.Import(ctx, rec.Email, rec.Password)
 			},
 		},
 		Interval: interval,

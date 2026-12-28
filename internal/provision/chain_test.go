@@ -14,6 +14,7 @@ import (
 
 	"github.com/lingoo12138/mmxcode/internal/account"
 	"github.com/lingoo12138/mmxcode/internal/oauth"
+	"github.com/lingoo12138/mmxcode/internal/portability"
 	"github.com/lingoo12138/mmxcode/internal/store"
 	"github.com/lingoo12138/mmxcode/internal/webauth"
 )
@@ -742,13 +743,13 @@ func TestTheChainIsTriedAgainWhenThePollLosesTheConnection(t *testing.T) {
 	}
 	r := &Runner{
 		Importer: &Importer{
-			Import: func(ctx context.Context, email, password string) (Result, error) {
-				return c.Import(ctx, email, password)
+			Import: func(ctx context.Context, rec portability.Record) (Result, error) {
+				return c.Import(ctx, rec.Email, rec.Password)
 			},
 		},
 		Sleep: func(context.Context, time.Duration) error { return nil },
 	}
-	out, err := r.Run(context.Background(), []Entry{{Email: "a@example.com", Password: "pw"}})
+	out, err := r.Run(context.Background(), []portability.Record{{Email: "a@example.com", Password: "pw"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -901,13 +902,13 @@ func TestTheChainIsRunAgainWhenTheDeviceCodeIsDead(t *testing.T) {
 	}
 	r := &Runner{
 		Importer: &Importer{
-			Import: func(ctx context.Context, email, password string) (Result, error) {
-				return c.Import(ctx, email, password)
+			Import: func(ctx context.Context, rec portability.Record) (Result, error) {
+				return c.Import(ctx, rec.Email, rec.Password)
 			},
 		},
 		Sleep: func(context.Context, time.Duration) error { return nil },
 	}
-	out, err := r.Run(context.Background(), []Entry{{Email: "a@example.com", Password: "pw"}})
+	out, err := r.Run(context.Background(), []portability.Record{{Email: "a@example.com", Password: "pw"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -936,13 +937,13 @@ func TestTheChainIsNotRunAgainWhenTheSiteRefuses(t *testing.T) {
 	}
 	r := &Runner{
 		Importer: &Importer{
-			Import: func(ctx context.Context, email, password string) (Result, error) {
-				return c.Import(ctx, email, password)
+			Import: func(ctx context.Context, rec portability.Record) (Result, error) {
+				return c.Import(ctx, rec.Email, rec.Password)
 			},
 		},
 		Sleep: func(context.Context, time.Duration) error { return nil },
 	}
-	out, err := r.Run(context.Background(), []Entry{{Email: "a@example.com", Password: "pw"}})
+	out, err := r.Run(context.Background(), []portability.Record{{Email: "a@example.com", Password: "pw"}})
 	if err != nil {
 		t.Fatal(err)
 	}

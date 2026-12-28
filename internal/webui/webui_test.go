@@ -23,6 +23,7 @@ import (
 	"github.com/lingoo12138/mmxcode/internal/egress"
 	"github.com/lingoo12138/mmxcode/internal/manager"
 	"github.com/lingoo12138/mmxcode/internal/oauth"
+	"github.com/lingoo12138/mmxcode/internal/portability"
 	"github.com/lingoo12138/mmxcode/internal/provision"
 	"github.com/lingoo12138/mmxcode/internal/store"
 	"github.com/lingoo12138/mmxcode/internal/upstream"
@@ -66,7 +67,7 @@ func newTestWebUIWithConfig(t *testing.T, cfg config.Config) (*WebUI, *store.Sto
 	// The import and the relogin talk to the site, and a test must
 	// never talk to MiniMax itself: they are fields so that the test
 	// can stand in for the network.
-	w.Import = func(ctx context.Context, entries []provision.Entry) ([]provision.Result, error) {
+	w.Import = func(ctx context.Context, entries []portability.Record) ([]provision.Result, error) {
 		out := make([]provision.Result, 0, len(entries))
 		for _, e := range entries {
 			out = append(out, provision.Result{Email: e.Email, OK: true, AccountID: "acc_02"})
@@ -1617,10 +1618,10 @@ func TestTheUploadAnswerIsJSONOnTheWire(t *testing.T) {
 func TestTheWebImportReadsTheCreditsOfTheNewAccount(t *testing.T) {
 	w, s := newTestWebUI(t)
 	ctx := context.Background()
-	w.Import = func(ctx context.Context, entries []provision.Entry) ([]provision.Result, error) {
+	w.Import = func(ctx context.Context, entries []portability.Record) ([]provision.Result, error) {
 		return []provision.Result{{Email: "a@example.com", OK: true, AccountID: "acc_01"}}, nil
 	}
-	w.runImport("run_1", []provision.Entry{{Email: "a@example.com", Password: "pw"}})
+	w.runImport("run_1", []portability.Record{{Email: "a@example.com", Password: "pw"}})
 	snaps, err := s.LatestUsageSnapshots(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -1638,7 +1639,7 @@ func TestTheWebImportReadsTheCreditsOfTheNewAccount(t *testing.T) {
 // null，接着遍历就炸了，页面上写着「失败」，结果表也不出来。
 func TestARunThatFailedAsAWholeStillHasAnArrayOfResults(t *testing.T) {
 	w, s := newTestWebUIWithConfig(t, config.Default())
-	w.Import = func(ctx context.Context, entries []provision.Entry) ([]provision.Result, error) {
+	w.Import = func(ctx context.Context, entries []portability.Record) ([]provision.Result, error) {
 		return nil, errors.New("the key is not right")
 	}
 	body := &bytes.Buffer{}
@@ -1698,7 +1699,7 @@ func TestARunThatFailedAsAWholeStillHasAnArrayOfResults(t *testing.T) {
 // 事，页面上得说得出来。
 func TestTheReasonARunFailedAsAWholeIsNotLost(t *testing.T) {
 	w, s := newTestWebUIWithConfig(t, config.Default())
-	w.Import = func(ctx context.Context, entries []provision.Entry) ([]provision.Result, error) {
+	w.Import = func(ctx context.Context, entries []portability.Record) ([]provision.Result, error) {
 		return nil, errors.New("the key is not right")
 	}
 	var logged bytes.Buffer

@@ -15,6 +15,7 @@ import (
 
 	"github.com/lingoo12138/mmxcode/internal/config"
 	"github.com/lingoo12138/mmxcode/internal/egress"
+	"github.com/lingoo12138/mmxcode/internal/portability"
 	"github.com/lingoo12138/mmxcode/internal/provision"
 	"github.com/lingoo12138/mmxcode/internal/store"
 )
@@ -26,13 +27,13 @@ func aFakeEnv(t *testing.T) *env {
 	e.makeRunner = func(interval time.Duration, keeper func(string) (string, error)) *provision.Runner {
 		return &provision.Runner{
 			Importer: &provision.Importer{
-				Import: func(ctx context.Context, email, password string) (provision.Result, error) {
-					if password != "pw" {
-						return provision.Result{Email: email}, &provision.Error{
+				Import: func(ctx context.Context, rec portability.Record) (provision.Result, error) {
+					if rec.Password != "pw" {
+						return provision.Result{Email: rec.Email}, &provision.Error{
 							Stage: provision.StagePassword, Code: 1200046, Message: "密码不对",
 						}
 					}
-					return provision.Result{Email: email, OK: true, AccountID: "acc_1"}, nil
+					return provision.Result{Email: rec.Email, OK: true, AccountID: "acc_1"}, nil
 				},
 			},
 			Interval: interval,
@@ -66,8 +67,8 @@ func TestTheImportReadsTheCreditsOfTheNewAccount(t *testing.T) {
 	e.makeRunner = func(interval time.Duration, keeper func(string) (string, error)) *provision.Runner {
 		return &provision.Runner{
 			Importer: &provision.Importer{
-				Import: func(ctx context.Context, email, password string) (provision.Result, error) {
-					return provision.Result{Email: email, OK: true, AccountID: "acc_1"}, nil
+				Import: func(ctx context.Context, rec portability.Record) (provision.Result, error) {
+					return provision.Result{Email: rec.Email, OK: true, AccountID: "acc_1"}, nil
 				},
 			},
 			Interval: interval,
@@ -150,10 +151,10 @@ func TestImportStopsAtItsTimeout(t *testing.T) {
 	e.makeRunner = func(interval time.Duration, keeper func(string) (string, error)) *provision.Runner {
 		return &provision.Runner{
 			Importer: &provision.Importer{
-				Import: func(ctx context.Context, email, password string) (provision.Result, error) {
+				Import: func(ctx context.Context, rec portability.Record) (provision.Result, error) {
 					// 站点那边没有回答：这一趟就卡在这里。
 					<-ctx.Done()
-					return provision.Result{Email: email}, ctx.Err()
+					return provision.Result{Email: rec.Email}, ctx.Err()
 				},
 			},
 			Interval: interval,
@@ -183,13 +184,13 @@ func TestAnImportThatIsCutShortKeepsWhatItGot(t *testing.T) {
 	e.makeRunner = func(interval time.Duration, keeper func(string) (string, error)) *provision.Runner {
 		return &provision.Runner{
 			Importer: &provision.Importer{
-				Import: func(ctx context.Context, email, password string) (provision.Result, error) {
-					if email == "a@example.com" {
-						return provision.Result{Email: email, OK: true, AccountID: "acc_1"}, nil
+				Import: func(ctx context.Context, rec portability.Record) (provision.Result, error) {
+					if rec.Email == "a@example.com" {
+						return provision.Result{Email: rec.Email, OK: true, AccountID: "acc_1"}, nil
 					}
 					// 时限到了：这一趟就掐在这里。
 					cancel()
-					return provision.Result{Email: email}, ctx.Err()
+					return provision.Result{Email: rec.Email}, ctx.Err()
 				},
 			},
 			Interval: interval,

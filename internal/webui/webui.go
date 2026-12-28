@@ -27,6 +27,7 @@ import (
 	"github.com/lingoo12138/mmxcode/internal/egress"
 	"github.com/lingoo12138/mmxcode/internal/manager"
 	"github.com/lingoo12138/mmxcode/internal/oauth"
+	"github.com/lingoo12138/mmxcode/internal/portability"
 	"github.com/lingoo12138/mmxcode/internal/provision"
 	"github.com/lingoo12138/mmxcode/internal/site"
 	"github.com/lingoo12138/mmxcode/internal/store"
@@ -78,7 +79,7 @@ type WebUI struct {
 	// Import brings a batch of accounts in. It is a field so that the
 	// page and the command share one task, and so that a test can
 	// stand in for the network.
-	Import func(ctx context.Context, entries []provision.Entry) ([]provision.Result, error)
+	Import func(ctx context.Context, recs []portability.Record) ([]provision.Result, error)
 	// Relogin signs the accounts that need a sign-in in again.
 	Relogin func(ctx context.Context) (manager.ReloginResult, error)
 	// ReloginOne signs one account in again.
@@ -472,13 +473,13 @@ func (w *WebUI) accountsData(ctx context.Context) (map[string]any, error) {
 		}
 		model, used, hasWindow := w.windowTop(ctx, a.ID)
 		out = append(out, map[string]any{
-			"ID":            a.ID,
-			"Name":          a.Name,
-			"Email":         a.Email,
-			"Status":        a.Status,
+			"ID":     a.ID,
+			"Name":   a.Name,
+			"Email":  a.Email,
+			"Status": a.Status,
 			// 排序按人的看法来：正常的在前面，然后是签出的，最后是
 			// 出错的。排反了就是坏的在前（点一下就反过来）。
-			"StatusRank": statusRank(a.Status),
+			"StatusRank":    statusRank(a.Status),
 			"ProxyURL":      egress.Redacted(a.ProxyURL),
 			"ProxyGroup":    a.ProxyGroup,
 			"HasAmounts":    snap.HasAmounts,
@@ -1712,8 +1713,8 @@ func (w *WebUI) apiImport(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var (
-		entries []provision.Entry
-		bad     []provision.BadLine
+		entries []portability.Record
+		bad     []portability.BadLine
 	)
 	if strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
 		// 贴过来的一段清单。
@@ -1729,7 +1730,7 @@ func (w *WebUI) apiImport(rw http.ResponseWriter, r *http.Request) {
 				http.StatusBadRequest)
 			return
 		}
-		entries, bad = provision.Parse(strings.NewReader(body.List))
+		entries, bad = portability.Parse(strings.NewReader(body.List))
 	} else {
 		// 上传的一个文件。
 		//
@@ -1753,7 +1754,7 @@ func (w *WebUI) apiImport(rw http.ResponseWriter, r *http.Request) {
 			return
 		}
 		defer file.Close()
-		entries, bad = provision.Parse(file)
+		entries, bad = portability.Parse(file)
 	}
 	for _, b := range bad {
 		// 坏行的那句话里没有密码：清单的解析器把密码摘掉了。
@@ -1816,7 +1817,7 @@ func newImportRunID() string {
 //
 // 那一行不是账号，所以它不算进失败的账号数里：一个账号都没处理的这一趟，
 // 失败的账号数是零。整趟为什么没成，由那一行自己说。
-func (w *WebUI) runImport(runID string, entries []provision.Entry) {
+func (w *WebUI) runImport(runID string, entries []portability.Record) {
 	ctx := context.Background()
 	results, err := w.Import(ctx, entries)
 	if err != nil {

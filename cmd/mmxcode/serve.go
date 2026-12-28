@@ -14,6 +14,7 @@ import (
 
 	"github.com/lingoo12138/mmxcode/internal/gateway"
 	"github.com/lingoo12138/mmxcode/internal/manager"
+	"github.com/lingoo12138/mmxcode/internal/portability"
 	"github.com/lingoo12138/mmxcode/internal/provision"
 	"github.com/lingoo12138/mmxcode/internal/scheduler"
 	"github.com/lingoo12138/mmxcode/internal/webui"
@@ -123,7 +124,7 @@ func newServeCmd(e *env) *cobra.Command {
 func (e *env) wireImport(ui *webui.WebUI) {
 	keeper, keeperErr := passwordKeeper(false)
 	ui.PasswordNote = passwordNote(keeper, keeperErr)
-	ui.Import = func(ctx context.Context, entries []provision.Entry) ([]provision.Result, error) {
+	ui.Import = func(ctx context.Context, recs []portability.Record) ([]provision.Result, error) {
 		if keeperErr != nil {
 			return nil, keeperErr
 		}
@@ -131,7 +132,7 @@ func (e *env) wireImport(ui *webui.WebUI) {
 		if err != nil {
 			return nil, err
 		}
-		return runner.Run(ctx, entries)
+		return runner.Run(ctx, recs)
 	}
 	ui.Relogin = func(ctx context.Context) (manager.ReloginResult, error) {
 		return e.mgr.ReloginAll(ctx, e.cfg.Batch.Relogin.MaxAccounts)
