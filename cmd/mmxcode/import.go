@@ -208,7 +208,7 @@ func passwordKeeper(noStore bool) (func(string) (string, error), error) {
 func (e *env) reloginFn() manager.ReloginFunc {
 	return func(ctx context.Context, acc store.Account, password string) error {
 		chain := e.chain(e.egr.Resolve(acc), nil)
-		tok, err := chain.SignIn(ctx, acc.Email, password)
+		tok, err := chain.SignIn(ctx, acc.Email, password, "")
 		if err != nil {
 			return err
 		}

@@ -532,6 +532,21 @@ func claims(access string) (subject, accountID string, ok bool) {
 	return p.Sub, p.AccountID, true
 }
 
+// Subject gives the user id an access token carries, when it can be
+// read.
+//
+// 令牌里的 subject 是站点那边的用户 id：它跟账号是一一对应的，重登多少
+// 次都是它。账号文件里没写 subject 的时候，就从令牌里读。
+//
+// The claim names are guesses: nobody has shown what MiniMax puts in
+// its access tokens, so "sub" may be the wrong name, and the claim may
+// be missing from a token that is a JWT all the same. The answer says
+// whether the payload could be read at all.
+func Subject(access string) (subject string, ok bool) {
+	subject, _, ok = claims(access)
+	return subject, ok
+}
+
 // oauthError reads an error answer.
 //
 // The text is taken from error_description, then description, then

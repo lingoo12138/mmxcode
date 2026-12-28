@@ -46,6 +46,10 @@ type Web interface {
 	Probe(ctx context.Context, email, deviceID, redirect string) error
 	Password(ctx context.Context, email, password, deviceID, redirect string) error
 	Approve(ctx context.Context, userCode string) error
+	// UseSession puts a session cookie into the client.
+	//
+	// 会话那条路用它：cookie 是别的机器登出来的，站点认它。
+	UseSession(cookie string) ([]string, error)
 }
 
 // The real ones fit the interfaces, so that a caller can put them in
@@ -78,6 +82,11 @@ type Chain struct {
 	// Keeper encrypts the password so that it can be kept. A nil one
 	// means the password is not kept: it is used once and thrown away.
 	Keeper func(password string) (string, error)
+	// Refresh trades a refresh token for a new access token. A nil one
+	// means the token cannot be refreshed.
+	//
+	// 令牌那条路用它：令牌过期了要换一个新的。
+	Refresh func(ctx context.Context, refresh string) (*oauth.Token, error)
 	// Now is the clock.
 	Now func() time.Time
 	// NewID makes an account id.
@@ -161,13 +170,27 @@ func (c *Chain) wait(ctx context.Context, d time.Duration) error {
 
 // SignIn signs one account in and gives back the token.
 //
-// The steps are the ones the design document lists: a device code, a
-// sign-in, an approval, and then the token.
+// The cookie comes first when there is one: the session it carries is
+// what the site will take, and it skips the password step, which is
+// the step the site puts a bot check in front of. The password is the
+// fallback: a cookie that has expired can still be signed in with.
 //
 // An account that is already in the database only needs the token; an
 // account that is new also needs a row of its own. Import does both,
 // SignIn only the first.
-func (c *Chain) SignIn(ctx context.Context, email, password string) (*oauth.Token, error) {
+func (c *Chain) SignIn(ctx context.Context, email, password, cookie string) (*oauth.Token, error) {
+	tok, _, err := c.signIn(ctx, email, password, cookie)
+	return tok, err
+}
+
+// signInPassword signs one account in with its password.
+//
+// The steps are the ones the design document lists: a device code, a
+// sign-in, an approval, and then the token.
+//
+// 函数体跟原来的 SignIn 一个字不差：只是改了名字，签名里少了一个
+// cookie。
+func (c *Chain) signInPassword(ctx context.Context, email, password string) (*oauth.Token, error) {
 	if c.Web == nil {
 		return nil, &Error{Stage: StageProbe, Message: "没有站点可说话"}
 	}
@@ -254,7 +277,7 @@ func (c *Chain) Import(ctx context.Context, email, password string) (Result, err
 	// 地址前后带的空格是要去掉的：地址是去重的键之一，同一个地址写成
 	// 两种样子，库里就会看成两个账号。
 	email = strings.TrimSpace(email)
-	tok, err := c.SignIn(ctx, email, password)
+	tok, err := c.SignIn(ctx, email, password, "")
 	if err != nil {
 		return Result{Email: email}, err
 	}

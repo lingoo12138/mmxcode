@@ -419,6 +419,10 @@ type fakeWeb struct {
 	probeErrs []error
 	// passwordErrs are the errors the password step gives, one per call.
 	passwordErrs []error
+	// sessions are the cookies that were put in.
+	sessions []string
+	// sessionErr is what the session step gives.
+	sessionErr error
 }
 
 func (w *fakeWeb) RegisterDevice(ctx context.Context) (string, error) {
@@ -453,6 +457,15 @@ func (w *fakeWeb) Password(ctx context.Context, email, password, deviceID, redir
 func (w *fakeWeb) Approve(ctx context.Context, userCode string) error {
 	w.approved = append(w.approved, userCode)
 	return w.approveErr
+}
+
+// UseSession puts a cookie in, the way the real client does.
+func (w *fakeWeb) UseSession(cookie string) ([]string, error) {
+	w.sessions = append(w.sessions, cookie)
+	if w.sessionErr != nil {
+		return nil, w.sessionErr
+	}
+	return []string{"_sid"}, nil
 }
 
 // aChain is a chain that does everything but talk to the site.
@@ -573,7 +586,7 @@ func TestAMissingDefaultGroupIsNotTriedAgain(t *testing.T) {
 		},
 		Web: &fakeWeb{deviceID: "d1", approveErr: webauth.ErrNoDefaultGroup},
 	}
-	_, err := c.SignIn(context.Background(), "a@example.com", "hunter2")
+	_, err := c.SignIn(context.Background(), "a@example.com", "hunter2", "")
 	if err == nil {
 		t.Fatal("no error")
 	}
