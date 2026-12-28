@@ -242,7 +242,7 @@ func (e *env) runner(interval time.Duration, keeper func(string) (string, error)
 		Importer: &provision.Importer{
 			Import: func(ctx context.Context, rec portability.Record) (provision.Result, error) {
 				chain := e.chain(e.egr.Resolve(store.Account{}), keeper)
-				return chain.Import(ctx, rec.Email, rec.Password)
+				return chain.Import(ctx, rec)
 			},
 		},
 		Interval: interval,
@@ -297,6 +297,12 @@ func (e *env) chain(proxyURL string, keeper func(string) (string, error)) *provi
 			// 账户信息也从这条路走：换了出口却用旧出口读账户，站点
 			// 看到的是两个地方来的同一个号。
 			return e.acc.With(up).Identity(ctx, access, subject)
+		},
+		Refresh: func(ctx context.Context, refresh string) (*oauth.Token, error) {
+			if trErr != nil {
+				return nil, trErr
+			}
+			return oauth.Refresh(ctx, up, site.AccountURL(site.TokenPath), refresh)
 		},
 		Keeper: keeper,
 		Now:    time.Now,

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lingoo12138/mmxcode/internal/account"
 	"github.com/lingoo12138/mmxcode/internal/oauth"
 	"github.com/lingoo12138/mmxcode/internal/portability"
 	"github.com/lingoo12138/mmxcode/internal/webauth"
@@ -158,5 +159,109 @@ func TestAnExpiredTokenWithNoRefreshIsSaid(t *testing.T) {
 	}
 	if !strings.Contains(pe.Message, "刷新令牌") {
 		t.Fatalf("message = %q", pe.Message)
+	}
+}
+
+// 导进来的 cookie 要存进库里：以后掉线了还得用它。
+func TestTheImportStoresTheCookie(t *testing.T) {
+	st := &fakeStore{}
+	c := aChain(st)
+	c.Keeper = func(text string) (string, error) { return "cipher:" + text, nil }
+
+	res, err := c.Import(context.Background(), portability.Record{
+		Email: "a@example.com", Password: "hunter2", Cookie: "_sid=abc",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.OK {
+		t.Fatalf("res = %+v", res)
+	}
+	if len(st.cookie) != 1 || st.cookie[0] != "acc_1:cipher:_sid=abc" {
+		t.Fatalf("cookies = %v", st.cookie)
+	}
+	if len(st.password) != 1 || st.password[0] != "acc_1:cipher:hunter2" {
+		t.Fatalf("passwords = %v", st.password)
+	}
+	if res.Stage != StageSession {
+		t.Fatalf("stage = %q", res.Stage)
+	}
+}
+
+// cookie 里有什么名字，要说出来：人得知道站点那几样是不是在里面。
+func TestTheImportSaysWhatCookiesCameIn(t *testing.T) {
+	st := &fakeStore{}
+	c := aChain(st)
+	res, err := c.Import(context.Background(), portability.Record{
+		Email: "a@example.com", Cookie: "_sid=abc",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(res.Message, "cookie:") {
+		t.Fatalf("message = %q", res.Message)
+	}
+}
+
+// 令牌那条路：一个网页登录的请求都不发。
+func TestTheImportWithATokenDoesNotTouchTheWeb(t *testing.T) {
+	st := &fakeStore{}
+	c := aChain(st)
+	web := c.Web.(*fakeWeb)
+
+	res, err := c.Import(context.Background(), portability.Record{
+		Email: "a@example.com", Access: "AAA", Refresh: "RRR", Subject: "42",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.OK {
+		t.Fatalf("res = %+v", res)
+	}
+	if len(web.probed) != 0 || len(web.signed) != 0 || len(web.approved) != 0 {
+		t.Fatalf("the web was talked to: %+v", web)
+	}
+	if res.Stage != StageToken {
+		t.Fatalf("stage = %q", res.Stage)
+	}
+	if len(st.tokens) != 1 || st.tokens[0] != "acc_1:RRR" {
+		t.Fatalf("tokens = %v", st.tokens)
+	}
+}
+
+// 令牌废了又没有刷新令牌：这个号活不过今天。
+func TestTheImportWithARefusedTokenSaysSo(t *testing.T) {
+	c := aChain(&fakeStore{})
+	c.Identity = func(ctx context.Context, access, subject string) (account.Identity, error) {
+		return account.Identity{}, errors.New("the token is refused")
+	}
+	_, err := c.Import(context.Background(), portability.Record{
+		Email: "a@example.com", Access: "OLD",
+	})
+	if err == nil {
+		t.Fatal("no error")
+	}
+	var pe *Error
+	if !errors.As(err, &pe) {
+		t.Fatalf("err = %v", err)
+	}
+	if !strings.Contains(pe.Message, "刷新令牌") {
+		t.Fatalf("message = %q", pe.Message)
+	}
+}
+
+// 记录里带了出口，就把这个新账号的出口设上。
+func TestTheImportSetsTheOutletTheRecordNames(t *testing.T) {
+	st := &fakeStore{}
+	c := aChain(st)
+	_, err := c.Import(context.Background(), portability.Record{
+		Email: "a@example.com", Password: "hunter2",
+		ProxyGroup: "g1", ProxyURL: "http://127.0.0.1:7890",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(st.groups) != 1 || st.groups[0] != "acc_1:http://127.0.0.1:7890" {
+		t.Fatalf("groups = %v", st.groups)
 	}
 }

@@ -31,6 +31,8 @@ type fakeStore struct {
 	// subjects are the token subjects that were written.
 	subjects []string
 	password []string
+	// cookie are the session cookies that were written.
+	cookie []string
 	// failToken makes the token refuse to be saved.
 	failToken bool
 	// lockFailures is how many times the library says it is busy before
@@ -92,6 +94,7 @@ type snapshot struct {
 	tokens   []string
 	subjects []string
 	password []string
+	cookie   []string
 	rows     []store.Account
 	names    []string
 	statuses []string
@@ -105,6 +108,7 @@ func (s *fakeStore) snapshot() snapshot {
 		tokens:   append([]string(nil), s.tokens...),
 		subjects: append([]string(nil), s.subjects...),
 		password: append([]string(nil), s.password...),
+		cookie:   append([]string(nil), s.cookie...),
 		rows:     append([]store.Account(nil), s.rows...),
 		names:    append([]string(nil), s.names...),
 		statuses: append([]string(nil), s.statuses...),
@@ -120,6 +124,7 @@ func (s *fakeStore) restore(before snapshot) {
 	s.tokens = before.tokens
 	s.subjects = before.subjects
 	s.password = before.password
+	s.cookie = before.cookie
 	s.rows = before.rows
 	s.names = before.names
 	s.statuses = before.statuses
@@ -385,6 +390,14 @@ func (s *fakeStore) SetPassword(ctx context.Context, id, cipher string, updatedA
 	return nil
 }
 
+// SetCookie writes the account's session cookie.
+func (s *fakeStore) SetCookie(ctx context.Context, id, cipher string, updatedAt time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.cookie = append(s.cookie, id+":"+cipher)
+	return nil
+}
+
 // DeleteAccount takes an account back out.
 //
 // A context that is already done is refused, the way a real database
@@ -495,7 +508,7 @@ func TestTheChainSignsInAndStores(t *testing.T) {
 	c := aChain(st)
 	c.Keeper = func(password string) (string, error) { return "cipher", nil }
 
-	res, err := c.Import(context.Background(), "a@example.com", "hunter2")
+	res, err := c.Import(context.Background(), portability.Record{Email: "a@example.com", Password: "hunter2"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -518,7 +531,7 @@ func TestTheChainRunsTheWebStepsInOrder(t *testing.T) {
 	c := aChain(st)
 	web := c.Web.(*fakeWeb)
 
-	if _, err := c.Import(context.Background(), "a@example.com", "hunter2"); err != nil {
+	if _, err := c.Import(context.Background(), portability.Record{Email: "a@example.com", Password: "hunter2"}); err != nil {
 		t.Fatal(err)
 	}
 	if len(web.probed) != 1 || web.probed[0] != "a@example.com" {
@@ -542,7 +555,7 @@ func TestTheChainDoesNotKeepThePasswordWithoutAKey(t *testing.T) {
 	st := &fakeStore{}
 	c := aChain(st)
 
-	if _, err := c.Import(context.Background(), "a@example.com", "hunter2"); err != nil {
+	if _, err := c.Import(context.Background(), portability.Record{Email: "a@example.com", Password: "hunter2"}); err != nil {
 		t.Fatal(err)
 	}
 	if len(st.password) != 0 {
@@ -757,7 +770,7 @@ func TestTheChainIsTriedAgainWhenThePollLosesTheConnection(t *testing.T) {
 	r := &Runner{
 		Importer: &Importer{
 			Import: func(ctx context.Context, rec portability.Record) (Result, error) {
-				return c.Import(ctx, rec.Email, rec.Password)
+				return c.Import(ctx, rec)
 			},
 		},
 		Sleep: func(context.Context, time.Duration) error { return nil },
@@ -794,7 +807,7 @@ func TestTheStepThatJittersIsTriedAgainAndOnlyThatStep(t *testing.T) {
 		return &oauth.Device{UserCode: "ABCD"}, nil
 	}
 
-	res, err := c.Import(context.Background(), "a@example.com", "hunter2")
+	res, err := c.Import(context.Background(), portability.Record{Email: "a@example.com", Password: "hunter2"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -831,7 +844,7 @@ func TestTheStepIsNotTriedEndlessly(t *testing.T) {
 	}
 	c.Sleep = func(context.Context, time.Duration) error { return nil }
 
-	if _, err := c.Import(context.Background(), "a@example.com", "hunter2"); err == nil {
+	if _, err := c.Import(context.Background(), portability.Record{Email: "a@example.com", Password: "hunter2"}); err == nil {
 		t.Fatal("no error")
 	}
 	if len(web.signed) != 3 {
@@ -854,7 +867,7 @@ func TestTheWaitsAreTheOnesTheDesignSays(t *testing.T) {
 		return nil
 	}
 
-	if _, err := c.Import(context.Background(), "a@example.com", "hunter2"); err != nil {
+	if _, err := c.Import(context.Background(), portability.Record{Email: "a@example.com", Password: "hunter2"}); err != nil {
 		t.Fatal(err)
 	}
 	if len(waits) != 2 || waits[0] != time.Second || waits[1] != 4*time.Second {
@@ -880,7 +893,7 @@ func TestASiteThatIsLimitingIsWaitedForOnce(t *testing.T) {
 		return nil
 	}
 
-	if _, err := c.Import(context.Background(), "a@example.com", "hunter2"); err == nil {
+	if _, err := c.Import(context.Background(), portability.Record{Email: "a@example.com", Password: "hunter2"}); err == nil {
 		t.Fatal("no error")
 	}
 	if polls != 2 {
@@ -916,7 +929,7 @@ func TestTheChainIsRunAgainWhenTheDeviceCodeIsDead(t *testing.T) {
 	r := &Runner{
 		Importer: &Importer{
 			Import: func(ctx context.Context, rec portability.Record) (Result, error) {
-				return c.Import(ctx, rec.Email, rec.Password)
+				return c.Import(ctx, rec)
 			},
 		},
 		Sleep: func(context.Context, time.Duration) error { return nil },
@@ -951,7 +964,7 @@ func TestTheChainIsNotRunAgainWhenTheSiteRefuses(t *testing.T) {
 	r := &Runner{
 		Importer: &Importer{
 			Import: func(ctx context.Context, rec portability.Record) (Result, error) {
-				return c.Import(ctx, rec.Email, rec.Password)
+				return c.Import(ctx, rec)
 			},
 		},
 		Sleep: func(context.Context, time.Duration) error { return nil },
@@ -981,7 +994,7 @@ func TestTheWritingIsTriedAgainWhenTheLibraryIsBusy(t *testing.T) {
 	c := aChain(st)
 	web := c.Web.(*fakeWeb)
 
-	res, err := c.Import(context.Background(), "a@example.com", "hunter2")
+	res, err := c.Import(context.Background(), portability.Record{Email: "a@example.com", Password: "hunter2"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1004,7 +1017,7 @@ func TestAnAccountWithoutATokenIsTakenBackOut(t *testing.T) {
 	st := &fakeStore{failToken: true}
 	c := aChain(st)
 
-	_, err := c.Import(context.Background(), "a@example.com", "hunter2")
+	_, err := c.Import(context.Background(), portability.Record{Email: "a@example.com", Password: "hunter2"})
 	if err == nil {
 		t.Fatal("no error")
 	}
@@ -1029,7 +1042,7 @@ func TestAFailedIdentityLookupKeepsTheEmailOfTheList(t *testing.T) {
 		return account.Identity{}, errors.New("the account API answered 503")
 	}
 
-	res, err := c.Import(context.Background(), "a@example.com", "hunter2")
+	res, err := c.Import(context.Background(), portability.Record{Email: "a@example.com", Password: "hunter2"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1052,11 +1065,11 @@ func TestTheSameAccountTwiceIsOneRow(t *testing.T) {
 	st := &fakeStore{}
 	c := aChain(st)
 
-	first, err := c.Import(context.Background(), "a@example.com", "hunter2")
+	first, err := c.Import(context.Background(), portability.Record{Email: "a@example.com", Password: "hunter2"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := c.Import(context.Background(), "a@example.com", "hunter2")
+	second, err := c.Import(context.Background(), portability.Record{Email: "a@example.com", Password: "hunter2"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1103,7 +1116,7 @@ func TestAFailedUpdateKeepsTheRowThatIsThere(t *testing.T) {
 		return &oauth.Token{Access: "acc", Refresh: fmt.Sprintf("ref%d", polls), Subject: "sub"}, nil
 	}
 
-	res, err := c.Import(context.Background(), "a@example.com", "hunter2")
+	res, err := c.Import(context.Background(), portability.Record{Email: "a@example.com", Password: "hunter2"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1111,7 +1124,7 @@ func TestAFailedUpdateKeepsTheRowThatIsThere(t *testing.T) {
 	firstToken := st.tokens[0]
 
 	st.failToken = true
-	res, err = c.Import(context.Background(), "a@example.com", "hunter2")
+	res, err = c.Import(context.Background(), portability.Record{Email: "a@example.com", Password: "hunter2"})
 	if err == nil {
 		t.Fatal("no error for a token that could not be saved")
 	}
@@ -1163,7 +1176,7 @@ func TestTwoConcurrentImportsOfOneEmailAreOneRow(t *testing.T) {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			results[i], errs[i] = c.Import(context.Background(), "a@example.com", "hunter2")
+			results[i], errs[i] = c.Import(context.Background(), portability.Record{Email: "a@example.com", Password: "hunter2"})
 		}(i)
 	}
 	wg.Wait()
@@ -1186,7 +1199,7 @@ func TestTheImportedAccountHasNoAddressOfItsOwn(t *testing.T) {
 	st := &fakeStore{}
 	c := aChain(st)
 
-	if _, err := c.Import(context.Background(), "a@example.com", "hunter2"); err != nil {
+	if _, err := c.Import(context.Background(), portability.Record{Email: "a@example.com", Password: "hunter2"}); err != nil {
 		t.Fatal(err)
 	}
 	if len(st.rows) != 1 {
@@ -1203,13 +1216,13 @@ func TestTheImportedAccountHasNoAddressOfItsOwn(t *testing.T) {
 
 // 导入不动账号自己那个地址 —— 那是人自己设的。
 //
-// 组退役之前，导入带的组说了算，账号自己那个地址会被清掉。现在导入根本
-// 不带出口：地址是人自己设的，一次导入不能把它抹掉。
+// 老的清单不带出口，所以导入从来不碰它。新的清单带了出口的时候，导入
+// 按清单说的设：那是这份文件里写的出口。
 func TestAnImportKeepsTheAddressThatIsThere(t *testing.T) {
 	st := &fakeStore{}
 	c := aChain(st)
 
-	res, err := c.Import(context.Background(), "a@example.com", "hunter2")
+	res, err := c.Import(context.Background(), portability.Record{Email: "a@example.com", Password: "hunter2"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1222,7 +1235,7 @@ func TestAnImportKeepsTheAddressThatIsThere(t *testing.T) {
 		t.Fatalf("the address was not set: %+v", st.rows[0])
 	}
 	// 再导一次。
-	if _, err := c.Import(context.Background(), "a@example.com", "hunter2"); err != nil {
+	if _, err := c.Import(context.Background(), portability.Record{Email: "a@example.com", Password: "hunter2"}); err != nil {
 		t.Fatal(err)
 	}
 	if st.rows[0].ProxyURL != "socks5h://127.0.0.1:1080" {
@@ -1238,7 +1251,7 @@ func TestTheBrokenAccountIsTakenBackOutWhenTheRunWasCutShort(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	if _, err := c.Import(ctx, "a@example.com", "hunter2"); err == nil {
+	if _, err := c.Import(ctx, portability.Record{Email: "a@example.com", Password: "hunter2"}); err == nil {
 		t.Fatal("no error")
 	}
 	if len(st.accounts) != 0 {
@@ -1259,7 +1272,7 @@ func TestAnAccountIsFoundByItsSubjectEvenWhenTheAddressIsDifferent(t *testing.T)
 	st := &fakeStore{}
 	c := aChain(st)
 
-	if _, err := c.Import(context.Background(), "a@example.com", "hunter2"); err != nil {
+	if _, err := c.Import(context.Background(), portability.Record{Email: "a@example.com", Password: "hunter2"}); err != nil {
 		t.Fatal(err)
 	}
 	if len(st.rows) != 1 {
@@ -1270,7 +1283,7 @@ func TestAnAccountIsFoundByItsSubjectEvenWhenTheAddressIsDifferent(t *testing.T)
 	c.Identity = func(ctx context.Context, access, subject string) (account.Identity, error) {
 		return account.Identity{}, errors.New("the site is busy")
 	}
-	res, err := c.Import(context.Background(), "other@example.com", "hunter2")
+	res, err := c.Import(context.Background(), portability.Record{Email: "other@example.com", Password: "hunter2"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1294,7 +1307,7 @@ func TestTheAddressIsTrimmed(t *testing.T) {
 	c.Identity = func(ctx context.Context, access, subject string) (account.Identity, error) {
 		return account.Identity{Email: "  real@example.com  "}, nil
 	}
-	if _, err := c.Import(context.Background(), "alias@example.com", "hunter2"); err != nil {
+	if _, err := c.Import(context.Background(), portability.Record{Email: "alias@example.com", Password: "hunter2"}); err != nil {
 		t.Fatal(err)
 	}
 	if st.rows[0].Email != "real@example.com" {
@@ -1305,7 +1318,7 @@ func TestTheAddressIsTrimmed(t *testing.T) {
 	st2 := &fakeStore{}
 	c2 := aChain(st2)
 	c2.Identity = nil
-	if _, err := c2.Import(context.Background(), "  alias@example.com  ", "hunter2"); err != nil {
+	if _, err := c2.Import(context.Background(), portability.Record{Email: "  alias@example.com  ", Password: "hunter2"}); err != nil {
 		t.Fatal(err)
 	}
 	if st2.rows[0].Email != "alias@example.com" {
@@ -1338,7 +1351,7 @@ func TestTheAddressIsNotTakenOverFromAnotherAccount(t *testing.T) {
 		return account.Identity{Email: "taken@example.com", RealUserID: "u9"}, nil
 	}
 
-	res, err := c.Import(context.Background(), "b@example.com", "hunter2")
+	res, err := c.Import(context.Background(), portability.Record{Email: "b@example.com", Password: "hunter2"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1373,12 +1386,12 @@ func TestTheRealLibraryHasOneRowForOneSiteAccount(t *testing.T) {
 
 	c := aChain(s)
 	// 第一趟：站点那边报了地址，那一行上的地址是站点认的那个。
-	if _, err := c.Import(ctx, "alias@example.com", "hunter2"); err != nil {
+	if _, err := c.Import(ctx, portability.Record{Email: "alias@example.com", Password: "hunter2"}); err != nil {
 		t.Fatal(err)
 	}
 	// 第二趟：清单上的地址换了，站点那边问不出身份了。
 	c.Identity = nil
-	if _, err := c.Import(ctx, "other@example.com", "hunter2"); err != nil {
+	if _, err := c.Import(ctx, portability.Record{Email: "other@example.com", Password: "hunter2"}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1404,7 +1417,7 @@ func TestTheRowIsBroughtInLineWithWhatTheSiteSays(t *testing.T) {
 	c := aChain(st)
 	// 第一趟：身份没问，邮箱只能拿清单上的。
 	c.Identity = nil
-	if _, err := c.Import(context.Background(), "alias@example.com", "hunter2"); err != nil {
+	if _, err := c.Import(context.Background(), portability.Record{Email: "alias@example.com", Password: "hunter2"}); err != nil {
 		t.Fatal(err)
 	}
 	if st.rows[0].Email != "alias@example.com" {
@@ -1415,7 +1428,7 @@ func TestTheRowIsBroughtInLineWithWhatTheSiteSays(t *testing.T) {
 	c.Identity = func(ctx context.Context, access, subject string) (account.Identity, error) {
 		return account.Identity{Email: "real@example.com", RealUserID: "u9"}, nil
 	}
-	res, err := c.Import(context.Background(), "alias@example.com", "hunter2")
+	res, err := c.Import(context.Background(), portability.Record{Email: "alias@example.com", Password: "hunter2"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1448,7 +1461,7 @@ func TestTheAddressOnTheRowIsNotThrownAwayWhenTheSiteSaysNothing(t *testing.T) {
 	st := &fakeStore{}
 	c := aChain(st)
 	// 第一趟：站点那边说了它是谁，那一行上的地址是站点认的那个。
-	if _, err := c.Import(context.Background(), "alias@example.com", "hunter2"); err != nil {
+	if _, err := c.Import(context.Background(), portability.Record{Email: "alias@example.com", Password: "hunter2"}); err != nil {
 		t.Fatal(err)
 	}
 	if st.rows[0].Email != "a@example.com" {
@@ -1457,7 +1470,7 @@ func TestTheAddressOnTheRowIsNotThrownAwayWhenTheSiteSaysNothing(t *testing.T) {
 
 	// 第二趟：站点那边问不出身份了，清单上的地址是另一个。
 	c.Identity = nil
-	if _, err := c.Import(context.Background(), "alias@example.com", "hunter2"); err != nil {
+	if _, err := c.Import(context.Background(), portability.Record{Email: "alias@example.com", Password: "hunter2"}); err != nil {
 		t.Fatal(err)
 	}
 	if st.rows[0].Email != "a@example.com" {
@@ -1479,7 +1492,7 @@ func TestTwoRowsForOneSiteAccountAreSaidOut(t *testing.T) {
 	st.subjects = append(st.subjects, "acc_1:sub", "acc_2:sub")
 	c := aChain(st)
 
-	res, err := c.Import(context.Background(), "b@example.com", "hunter2")
+	res, err := c.Import(context.Background(), portability.Record{Email: "b@example.com", Password: "hunter2"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1527,7 +1540,7 @@ func TestAnAccountIsFoundByItsUserIDEvenWhenTheAddressIsDifferent(t *testing.T) 
 	c.Poll = func(ctx context.Context, d *oauth.Device) (*oauth.Token, error) {
 		return &oauth.Token{Access: "acc", Refresh: "ref"}, nil
 	}
-	if _, err := c.Import(context.Background(), "a@example.com", "hunter2"); err != nil {
+	if _, err := c.Import(context.Background(), portability.Record{Email: "a@example.com", Password: "hunter2"}); err != nil {
 		t.Fatal(err)
 	}
 	if len(st.rows) != 1 {
@@ -1535,7 +1548,7 @@ func TestAnAccountIsFoundByItsUserIDEvenWhenTheAddressIsDifferent(t *testing.T) 
 	}
 
 	// 第二趟：清单上的地址换了，站点那边报的还是同一个 user id。
-	res, err := c.Import(context.Background(), "other@example.com", "hunter2")
+	res, err := c.Import(context.Background(), portability.Record{Email: "other@example.com", Password: "hunter2"})
 	if err != nil {
 		t.Fatal(err)
 	}

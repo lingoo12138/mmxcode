@@ -13,6 +13,7 @@ import (
 
 	"github.com/lingoo12138/mmxcode/internal/account"
 	"github.com/lingoo12138/mmxcode/internal/oauth"
+	"github.com/lingoo12138/mmxcode/internal/portability"
 	"github.com/lingoo12138/mmxcode/internal/site"
 	"github.com/lingoo12138/mmxcode/internal/store"
 	"github.com/lingoo12138/mmxcode/internal/webauth"
@@ -27,6 +28,8 @@ type Store interface {
 	Tx(ctx context.Context, fn func(store.Tx) error) error
 	// SetPassword writes an account's encrypted password.
 	SetPassword(ctx context.Context, id, cipher string, updatedAt time.Time) error
+	// SetCookie writes an account's encrypted session cookie.
+	SetCookie(ctx context.Context, id, cipher string, updatedAt time.Time) error
 	// UpdateAccountStatus writes the account's state and its last
 	// error.
 	UpdateAccountStatus(ctx context.Context, id, status, lastError string, updatedAt time.Time) error
@@ -271,28 +274,82 @@ func (c *Chain) signInPassword(ctx context.Context, email, password string) (*oa
 
 // Import signs one account in and puts it in the database.
 //
+// 走哪条路，看记录里有什么：有 access_token 就是令牌那条路（一个网页登
+// 录的请求都不发），有 cookie 就是会话那条路，都没有就是密码那条路。
+//
 // An account that is already in the database is signed in again and its
 // row is updated: one site account must not have two live rows.
-func (c *Chain) Import(ctx context.Context, email, password string) (Result, error) {
+func (c *Chain) Import(ctx context.Context, rec portability.Record) (Result, error) {
 	// 地址前后带的空格是要去掉的：地址是去重的键之一，同一个地址写成
 	// 两种样子，库里就会看成两个账号。
-	email = strings.TrimSpace(email)
-	tok, err := c.SignIn(ctx, email, password, "")
-	if err != nil {
-		return Result{Email: email}, err
+	email := strings.TrimSpace(rec.Email)
+
+	var (
+		tok       *oauth.Token
+		notes     []string
+		route     Stage
+		refreshed bool
+	)
+
+	switch {
+	case rec.Access != "":
+		// 令牌那条路：令牌在手，令牌就是登好的。
+		route = StageToken
+		t, done, err := c.signInToken(ctx, rec)
+		if err != nil {
+			return Result{Email: email, Stage: route}, err
+		}
+		tok = t
+		refreshed = done
+	default:
+		// 凭据那条路：cookie 在前，密码在后。
+		if rec.Cookie != "" {
+			route = StageSession
+		} else {
+			route = StagePassword
+		}
+		t, names, err := c.signIn(ctx, email, rec.Password, rec.Cookie)
+		if err != nil {
+			return Result{Email: email, Stage: route}, err
+		}
+		tok = t
+		if len(names) > 0 {
+			notes = append(notes, "cookie: "+strings.Join(names, ", "))
+		}
 	}
+
 	if c.Store == nil {
 		return Result{Email: email}, &Error{Stage: StageStore, Message: "没有数据库可放"}
 	}
 
 	id := account.Identity{}
-	var notes []string
 	if c.Identity != nil {
 		got, err := c.Identity(ctx, tok.Access, tok.Subject)
-		if err == nil {
+		if err != nil && route == StageToken && !refreshed && tok.Refresh != "" {
+			// 令牌那条路上，站点不认令牌：手里有刷新令牌就换一次再问一次。
+			// 文件里写的过期时间可能是错的，也可能根本没写。
+			fresh, rerr := c.refreshToken(ctx, tok.Refresh)
+			if rerr != nil {
+				return Result{Email: email, Stage: route}, &Error{Stage: route,
+					Message: "令牌到期了，刷新也失败：" + rerr.Error()}
+			}
+			tok = fresh
+			refreshed = true
+			got, err = c.Identity(ctx, tok.Access, tok.Subject)
+		}
+		switch {
+		case err == nil:
 			got.Email = strings.TrimSpace(got.Email)
 			id = got
-		} else {
+		case route == StageToken:
+			// 令牌那条路上，问不出身份就是这个号活不过今天：手里没有能换
+			// 的东西了。
+			msg := "令牌用不了了：" + err.Error()
+			if tok.Refresh == "" {
+				msg = "令牌到期了，没有刷新令牌，这个号活不过今天：" + err.Error()
+			}
+			return Result{Email: email, Stage: route}, &Error{Stage: route, Message: msg}
+		default:
 			// 身份没问出来，账号还是在的，只是不知道站点那边是不是就认
 			// 这一份。这件事得说出来：不然人以为每一条都对，而邮箱要是
 			// 也空了，这个号以后就再也登不回来了。
@@ -318,7 +375,7 @@ func (c *Chain) Import(ctx context.Context, email, password string) (Result, err
 	// 读者不会看见一行没有令牌的账号。
 	var existed bool
 	var row store.Account
-	err = stepErr(ctx, c, func() error {
+	err := stepErr(ctx, c, func() error {
 		// 写库这一步自己也是一步：库忙的时候（locked、busy）补这一趟就
 		// 行，不用把登录重来一遍——重来一遍是重登那个动作的事。
 		//
@@ -439,12 +496,12 @@ func (c *Chain) Import(ctx context.Context, email, password string) (Result, err
 		notes = c.refresh(ctx, row, id.Email, now, notes)
 		notes = append(notes, "这个账号已经在库里了，更新了原来那一行")
 	}
-	notes, stored := c.keep(ctx, row.ID, password, now, notes)
-	res := Result{Email: email, OK: true, AccountID: row.ID, Message: strings.Join(notes, "；")}
-	if !stored {
-		res.Stage = StageStore
-	}
-	return res, nil
+	notes = c.keep(ctx, row.ID, rec.Password, rec.Cookie, now, notes)
+	// 记录里带了出口，就把这个账号的出口设上：那是这一份文件说的出口。
+	// 没带就不动 —— 导入不该改它自己没说的东西。
+	notes = c.setOutlet(ctx, row.ID, rec.ProxyURL, rec.ProxyGroup, now, notes)
+	return Result{Email: email, OK: true, Stage: route, AccountID: row.ID,
+		Message: strings.Join(notes, "；")}, nil
 }
 
 // refresh puts the new sign-in on the row that is already there.
@@ -543,23 +600,49 @@ func findIn(ctx context.Context, tx store.Tx, mail, email, subject, userID strin
 	return found, notes, nil
 }
 
-// keep encrypts the password and writes it down, when there is a
-// keeper.
+// keep encrypts the password and the cookie and writes them down.
 //
-// It says whether the password made it: an account that is in without a
-// password cannot sign itself back in, and the person has to know.
-func (c *Chain) keep(ctx context.Context, id, password string, now time.Time, notes []string) ([]string, bool) {
+// 密码和 cookie 是两样东西，一样都没有的账号是登不回来的：cookie 是会
+// 话，密码是兜底，兜底也没有就只剩人手工登录了。
+//
+// It says in the notes when one of them did not make it.
+func (c *Chain) keep(ctx context.Context, id, password, cookie string, now time.Time, notes []string) []string {
 	if c.Keeper == nil {
-		return notes, true
+		// 没有密钥：密码和 cookie 都用完就丢。这件事由跑这一趟的那个命
+		// 令说，不一个账号说一句——一千个号就是一千句话。
+		return notes
 	}
-	cipher, err := c.Keeper(password)
-	if err != nil {
-		return append(notes, "密码没能加密存下："+err.Error()), false
+	if password != "" {
+		cipher, err := c.Keeper(password)
+		if err != nil {
+			notes = append(notes, "密码没能加密存下："+err.Error())
+		} else if err := c.Store.SetPassword(ctx, id, cipher, now); err != nil {
+			notes = append(notes, "密码没能存下："+err.Error())
+		}
 	}
-	if err := c.Store.SetPassword(ctx, id, cipher, now); err != nil {
-		return append(notes, "密码没能存下："+err.Error()), false
+	if cookie != "" {
+		cipher, err := c.Keeper(cookie)
+		if err != nil {
+			notes = append(notes, "cookie 没能加密存下："+err.Error())
+		} else if err := c.Store.SetCookie(ctx, id, cipher, now); err != nil {
+			notes = append(notes, "cookie 没能存下："+err.Error())
+		}
 	}
-	return notes, true
+	return notes
+}
+
+// setOutlet points the account at the outlet the record names.
+//
+// 只有记录里真的带了出口，才改这个账号的出口。没带就让它跟着全局默认
+// 走——导入不该动人自己设的出口。
+func (c *Chain) setOutlet(ctx context.Context, id, url, group string, now time.Time, notes []string) []string {
+	if url == "" && group == "" {
+		return notes
+	}
+	if err := c.Store.SetAccountOutlet(ctx, id, url, group, now); err != nil {
+		return append(notes, "出口没能设上："+err.Error())
+	}
+	return notes
 }
 
 // startError turns what the device code request said into what the chain
