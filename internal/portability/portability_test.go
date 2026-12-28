@@ -124,3 +124,47 @@ func TestTheLineNumberIsKept(t *testing.T) {
 		t.Fatalf("the line is %d, want 2", recs[0].Line)
 	}
 }
+
+// 写出去的这份文件丢回导入的框里，还是那些账号。
+func TestTheRecordsAreWrittenAndReadBack(t *testing.T) {
+	want := []Record{
+		{Email: "a@example.com", Password: "pw", Cookie: "_sid=abc"},
+		{Email: "b@example.com", Access: "AAA", Refresh: "RRR",
+			ExpiresAt: time.Date(2026, 12, 28, 20, 0, 0, 0, time.UTC), Subject: "42"},
+	}
+	var buf strings.Builder
+	if err := Write(&buf, want); err != nil {
+		t.Fatal(err)
+	}
+	got, bad := Parse(strings.NewReader(buf.String()))
+	if len(bad) != 0 {
+		t.Fatalf("bad = %+v", bad)
+	}
+	if len(got) != 2 {
+		t.Fatalf("got %d records", len(got))
+	}
+	if got[0].Password != "pw" || got[0].Cookie != "_sid=abc" {
+		t.Fatalf("record = %+v", got[0])
+	}
+	if got[1].Access != "AAA" || got[1].Subject != "42" {
+		t.Fatalf("record = %+v", got[1])
+	}
+	if !got[1].ExpiresAt.Equal(want[1].ExpiresAt) {
+		t.Fatalf("expires = %v", got[1].ExpiresAt)
+	}
+}
+
+// 没有的字段不写上去：写一个空串上去，读的人会以为那个账号真的没有
+// 密码。
+func TestTheEmptyFieldsAreNotWritten(t *testing.T) {
+	var buf strings.Builder
+	if err := Write(&buf, []Record{{Email: "a@example.com"}}); err != nil {
+		t.Fatal(err)
+	}
+	line := strings.TrimSpace(buf.String())
+	for _, field := range []string{"password", "cookie", "access_token", "expires_at", "subject"} {
+		if strings.Contains(line, field) {
+			t.Fatalf("the line has %s: %s", field, line)
+		}
+	}
+}

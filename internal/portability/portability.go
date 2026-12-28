@@ -12,7 +12,9 @@
 package portability
 
 import (
+	"bufio"
 	"encoding/json"
+	"fmt"
 	"io"
 	"strings"
 	"time"
@@ -271,4 +273,46 @@ func looksLikeEmail(s string) bool {
 		return false
 	}
 	return strings.Contains(s[at+1:], ".")
+}
+
+// Write writes the records as the file the reader reads.
+//
+// 一行一个 JSON 对象，字段跟读的时候一样：写出去的这份文件丢回导入的
+// 那个框里，还是那些账号。
+func Write(w io.Writer, recs []Record) error {
+	bw := bufio.NewWriter(w)
+	for _, rec := range recs {
+		line, err := json.Marshal(toWire(rec))
+		if err != nil {
+			return fmt.Errorf("write the account %s: %w", rec.Email, err)
+		}
+		if _, err := bw.Write(append(line, '\n')); err != nil {
+			return err
+		}
+	}
+	return bw.Flush()
+}
+
+// toWire gives the shape of one line on the disk.
+//
+// 过期时间写成 RFC3339：那是人能看懂的写法，也是读的时候认的那一种。
+// 没有过期时间就不写那个字段——写一个零时间上去，读的人会以为这个令
+// 牌已经过期了。
+func toWire(rec Record) recordJSON {
+	out := recordJSON{
+		Email:      rec.Email,
+		Name:       rec.Name,
+		Password:   rec.Password,
+		Cookie:     rec.Cookie,
+		Access:     rec.Access,
+		Refresh:    rec.Refresh,
+		Subject:    rec.Subject,
+		ProxyGroup: rec.ProxyGroup,
+		ProxyURL:   rec.ProxyURL,
+		AccountID:  rec.AccountID,
+	}
+	if !rec.ExpiresAt.IsZero() {
+		out.ExpiresAt = rec.ExpiresAt.UTC().Format(time.RFC3339)
+	}
+	return out
 }
