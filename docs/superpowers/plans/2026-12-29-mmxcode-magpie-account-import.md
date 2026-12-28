@@ -317,8 +317,13 @@ func parseMagpie(raw []byte, provider string) ([]Record, []BadLine, bool) {
 		}
 		recs = append(recs, magpieRecord(e, n))
 	}
-	// 文件后面还有东西：那不是 magpie 的文件。回去按行读，让清单的读法
+	// 对象后面还有东西：那不是 magpie 的文件。回去按行读，让清单的读法
 	// 去说它坏在哪一行。
+	//
+	// 那个收尾的括号还没被读走：More() 看见它就停，Token() 才把它读走。
+	if _, err := dec.Token(); err != nil {
+		return nil, nil, false
+	}
 	if _, err := dec.Token(); err != io.EOF {
 		return nil, nil, false
 	}
@@ -701,7 +706,8 @@ func TestTheImportTakesAMagpieFile(t *testing.T) {
 			Importer: &provision.Importer{
 				Import: func(ctx context.Context, rec portability.Record) (provision.Result, error) {
 					got = append(got, rec)
-					return provision.Result{Email: rec.Email, OK: true, AccountID: "acc_1"}, nil
+					return provision.Result{Email: rec.Email, OK: true,
+						AccountID: "acc_1", Stage: provision.StageToken}, nil
 				},
 			},
 			Interval: interval,
