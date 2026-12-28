@@ -2286,9 +2286,9 @@ func TestReloginSignsTheAccountInAgain(t *testing.T) {
 	if err := m.Store.SetPassword(ctx, "acc_1", cipher, now); err != nil {
 		t.Fatal(err)
 	}
-	m.ReloginFn = func(ctx context.Context, acc store.Account, password string) error {
-		if password != "hunter2" {
-			t.Fatalf("password = %q", password)
+	m.ReloginFn = func(ctx context.Context, acc store.Account, creds Credentials) error {
+		if creds.Password != "hunter2" {
+			t.Fatalf("password = %q", creds.Password)
 		}
 		return m.Store.SaveToken(ctx, store.Token{
 			AccountID: "acc_1", Access: "new-access", Refresh: "new-refresh",
@@ -2343,7 +2343,7 @@ func TestTheDeadChainIsSignedInAgain(t *testing.T) {
 	if err := m.Store.SetPassword(ctx, "acc_1", cipher, now); err != nil {
 		t.Fatal(err)
 	}
-	m.ReloginFn = func(ctx context.Context, acc store.Account, password string) error {
+	m.ReloginFn = func(ctx context.Context, acc store.Account, creds Credentials) error {
 		return m.Store.SaveToken(ctx, store.Token{
 			AccountID: "acc_1", Access: "new-access", Refresh: "new-refresh",
 			ExpiresAt: now.Add(time.Hour), UpdatedAt: now,
@@ -2423,7 +2423,7 @@ func TestTheDeadChainIsSignedInAgainWithAll(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	m.ReloginFn = func(ctx context.Context, acc store.Account, password string) error {
+	m.ReloginFn = func(ctx context.Context, acc store.Account, creds Credentials) error {
 		return m.Store.SaveToken(ctx, store.Token{
 			AccountID: acc.ID, Access: "new-access", Refresh: "new-refresh",
 			ExpiresAt: now.Add(time.Hour), UpdatedAt: now,
@@ -2462,7 +2462,7 @@ func TestAFailedReloginOfTheDeadChainKeepsItOnTheList(t *testing.T) {
 	if err := m.Store.SetPassword(ctx, "acc_1", cipher, now); err != nil {
 		t.Fatal(err)
 	}
-	m.ReloginFn = func(ctx context.Context, acc store.Account, password string) error {
+	m.ReloginFn = func(ctx context.Context, acc store.Account, creds Credentials) error {
 		return errors.New("the site refused the password")
 	}
 	if err := m.Relogin(ctx, "acc_1"); err == nil {
@@ -2480,7 +2480,7 @@ func TestAFailedReloginOfTheDeadChainKeepsItOnTheList(t *testing.T) {
 	}
 }
 
-func TestReloginWithoutAPasswordSaysSo(t *testing.T) {
+func TestReloginWithoutAPasswordOrCookieSaysSo(t *testing.T) {
 	m := newTestManager(t, nil)
 	ctx := context.Background()
 	now := time.Now()
@@ -2489,8 +2489,12 @@ func TestReloginWithoutAPasswordSaysSo(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.Relogin(ctx, "acc_1"); err == nil {
-		t.Fatal("no error for an account without a password")
+	err := m.Relogin(ctx, "acc_1")
+	if err == nil {
+		t.Fatal("no error for an account without a password or a cookie")
+	}
+	if !errors.Is(err, ErrNoCredentials) {
+		t.Fatalf("error = %v, want the no-credentials one", err)
 	}
 }
 
@@ -2540,7 +2544,7 @@ func TestAFailedReloginLeavesTheAccountSignedOutWithTheReason(t *testing.T) {
 	if err := m.Store.SetPassword(ctx, "acc_1", cipher, now); err != nil {
 		t.Fatal(err)
 	}
-	m.ReloginFn = func(ctx context.Context, acc store.Account, password string) error {
+	m.ReloginFn = func(ctx context.Context, acc store.Account, creds Credentials) error {
 		return errors.New("the site refused the password")
 	}
 	if err := m.Relogin(ctx, "acc_1"); err == nil {
@@ -2558,7 +2562,7 @@ func TestAFailedReloginLeavesTheAccountSignedOutWithTheReason(t *testing.T) {
 	}
 }
 
-func TestReloginAllOnlyTouchesTheAccountsThatHaveAPassword(t *testing.T) {
+func TestReloginAllOnlyTouchesTheAccountsThatHaveSomethingToSignInWith(t *testing.T) {
 	m := newTestManager(t, nil)
 	ctx := context.Background()
 	now := time.Now()
@@ -2578,7 +2582,7 @@ func TestReloginAllOnlyTouchesTheAccountsThatHaveAPassword(t *testing.T) {
 	if err := m.Store.SetPassword(ctx, "acc_1", cipher, now); err != nil {
 		t.Fatal(err)
 	}
-	m.ReloginFn = func(ctx context.Context, acc store.Account, password string) error {
+	m.ReloginFn = func(ctx context.Context, acc store.Account, creds Credentials) error {
 		return m.Store.SaveToken(ctx, store.Token{
 			AccountID: acc.ID, Access: "a", Refresh: "r",
 			ExpiresAt: now.Add(time.Hour), UpdatedAt: now,
@@ -2621,7 +2625,7 @@ func TestReloginAllStopsAtTheLimit(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	m.ReloginFn = func(ctx context.Context, acc store.Account, password string) error {
+	m.ReloginFn = func(ctx context.Context, acc store.Account, creds Credentials) error {
 		return m.Store.SaveToken(ctx, store.Token{
 			AccountID: acc.ID, Access: "a", Refresh: "r",
 			ExpiresAt: now.Add(time.Hour), UpdatedAt: now,
@@ -2661,7 +2665,7 @@ func TestReloginAllSaysWhyTheOnesThatFailedFailed(t *testing.T) {
 	if err := m.Store.SetPassword(ctx, "acc_1", cipher, now); err != nil {
 		t.Fatal(err)
 	}
-	m.ReloginFn = func(ctx context.Context, acc store.Account, password string) error {
+	m.ReloginFn = func(ctx context.Context, acc store.Account, creds Credentials) error {
 		return errors.New("the site refused it")
 	}
 
@@ -2717,7 +2721,7 @@ func TestReloginAllLeavesTheActiveAccountsAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	called := false
-	m.ReloginFn = func(ctx context.Context, acc store.Account, password string) error {
+	m.ReloginFn = func(ctx context.Context, acc store.Account, creds Credentials) error {
 		called = true
 		return nil
 	}
@@ -2766,7 +2770,7 @@ func TestTheReloginDropsTheOldChain(t *testing.T) {
 	if _, ok := m.Renewer.Newest("acc_1"); !ok {
 		t.Fatal("the renewer does not hold the old chain")
 	}
-	m.ReloginFn = func(ctx context.Context, acc store.Account, password string) error {
+	m.ReloginFn = func(ctx context.Context, acc store.Account, creds Credentials) error {
 		return m.Store.SaveToken(ctx, store.Token{
 			AccountID: "acc_1", Access: "new-access", Refresh: "new-refresh",
 			ExpiresAt: now.Add(time.Hour), UpdatedAt: now,
@@ -2807,7 +2811,7 @@ func TestAReloginOfAnActiveAccountIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	signedIn := false
-	m.ReloginFn = func(ctx context.Context, acc store.Account, password string) error {
+	m.ReloginFn = func(ctx context.Context, acc store.Account, creds Credentials) error {
 		signedIn = true
 		return errors.New("the site refused the password")
 	}
@@ -2864,7 +2868,7 @@ func TestTheAccountAnotherOneIsSigningInIsNotAFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	holding := make(chan struct{})
-	m.ReloginFn = func(ctx context.Context, acc store.Account, password string) error {
+	m.ReloginFn = func(ctx context.Context, acc store.Account, creds Credentials) error {
 		close(holding)
 		// 慢一点：让排在那后面的一趟挤在锁上。
 		time.Sleep(200 * time.Millisecond)
@@ -2919,7 +2923,7 @@ func TestAFailedReloginKeepsTheTokenThatIsThere(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	m.ReloginFn = func(ctx context.Context, acc store.Account, password string) error {
+	m.ReloginFn = func(ctx context.Context, acc store.Account, creds Credentials) error {
 		return errors.New("the site refused the password")
 	}
 	if err := m.Relogin(ctx, "acc_1"); err == nil {
@@ -2966,7 +2970,7 @@ func TestTwoReloginsOfOneAccountAreOneSignIn(t *testing.T) {
 		t.Fatal(err)
 	}
 	var calls int32
-	m.ReloginFn = func(ctx context.Context, acc store.Account, password string) error {
+	m.ReloginFn = func(ctx context.Context, acc store.Account, creds Credentials) error {
 		atomic.AddInt32(&calls, 1)
 		// 慢一点，让另一个那一次挤在锁上。
 		time.Sleep(50 * time.Millisecond)
@@ -3027,7 +3031,7 @@ func TestAFailedReloginDoesNotUndoTheOneThatWorked(t *testing.T) {
 		t.Fatal(err)
 	}
 	// 这一次的登录没成，而另一个进程刚把这个账号登回去了。
-	m.ReloginFn = func(ctx context.Context, acc store.Account, password string) error {
+	m.ReloginFn = func(ctx context.Context, acc store.Account, creds Credentials) error {
 		if err := m.Store.UpdateAccountStatus(ctx, "acc_1", store.StatusActive, "", time.Now()); err != nil {
 			return err
 		}
@@ -3298,5 +3302,62 @@ func TestACheckinThatFailedForAnotherReasonLeavesTheAccountAlone(t *testing.T) {
 	}
 	if NeedsLogin(a) {
 		t.Fatalf("the account has to be signed in again: %q", a.LastError)
+	}
+}
+
+// 有 cookie 没有密码的号也能自己登回去：cookie 是会话，它跳过密码那
+// 一步。
+func TestAnAccountWithOnlyACookieCanSignInAgain(t *testing.T) {
+	m := newTestManager(t, nil)
+	ctx := context.Background()
+	now := time.Now()
+	key := secret.Key(bytes.Repeat([]byte{7}, secret.KeySize))
+	m.Key = key
+	if err := m.Store.CreateAccount(ctx, store.Account{
+		ID: "acc_1", Name: "a", Email: "a@example.com",
+		Status: store.StatusSignedOut, CreatedAt: now, UpdatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cipher, err := key.Seal("_sid=abc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Store.SetCookie(ctx, "acc_1", cipher, now); err != nil {
+		t.Fatal(err)
+	}
+	var got Credentials
+	m.ReloginFn = func(ctx context.Context, acc store.Account, creds Credentials) error {
+		got = creds
+		return nil
+	}
+	if err := m.Relogin(ctx, "acc_1"); err != nil {
+		t.Fatal(err)
+	}
+	if got.Cookie != "_sid=abc" {
+		t.Fatalf("the cookie is %q", got.Cookie)
+	}
+	if got.Password != "" {
+		t.Fatalf("the password is %q", got.Password)
+	}
+}
+
+// 两样都没有的号登不回去：那句话要说清楚。
+func TestAnAccountWithNothingToSignInWithSaysSo(t *testing.T) {
+	m := newTestManager(t, nil)
+	ctx := context.Background()
+	now := time.Now()
+	if err := m.Store.CreateAccount(ctx, store.Account{
+		ID: "acc_1", Name: "a", Status: store.StatusSignedOut,
+		CreatedAt: now, UpdatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	err := m.Relogin(ctx, "acc_1")
+	if err == nil {
+		t.Fatal("no error for an account with nothing to sign in with")
+	}
+	if !errors.Is(err, ErrNoCredentials) {
+		t.Fatalf("error = %v, want the no-credentials one", err)
 	}
 }

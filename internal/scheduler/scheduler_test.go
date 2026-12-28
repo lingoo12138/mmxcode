@@ -676,7 +676,7 @@ func TestTheReloginJobSignsTheSignedOutAccountsInAgain(t *testing.T) {
 	acc := account.New(up)
 	mgr := manager.New(s, up, acc, egress.New(""), oauth.NewRenewer())
 	mgr.Key = key
-	mgr.ReloginFn = func(ctx context.Context, a store.Account, password string) error {
+	mgr.ReloginFn = func(ctx context.Context, a store.Account, creds manager.Credentials) error {
 		return s.SaveToken(ctx, store.Token{
 			AccountID: a.ID, Access: "a", Refresh: "r",
 			ExpiresAt: now.Add(time.Hour), UpdatedAt: now,

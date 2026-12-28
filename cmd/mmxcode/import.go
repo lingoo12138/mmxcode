@@ -206,9 +206,9 @@ func passwordKeeper(noStore bool) (func(string) (string, error), error) {
 // default when it carries none. The sign-in comes from where the
 // account usually comes from.
 func (e *env) reloginFn() manager.ReloginFunc {
-	return func(ctx context.Context, acc store.Account, password string) error {
+	return func(ctx context.Context, acc store.Account, creds manager.Credentials) error {
 		chain := e.chain(e.egr.Resolve(acc), nil)
-		tok, err := chain.SignIn(ctx, acc.Email, password, "")
+		tok, err := chain.SignIn(ctx, acc.Email, creds.Password, creds.Cookie)
 		if err != nil {
 			return err
 		}

@@ -29,9 +29,9 @@ func aReloginEnv(t *testing.T) (*env, secret.Key) {
 	e.mgr = manager.New(e.store, up, e.acc, e.egr, oauth.NewRenewer())
 	key := secret.Key(bytes.Repeat([]byte{7}, secret.KeySize))
 	e.mgr.Key = key
-	e.mgr.ReloginFn = func(ctx context.Context, acc store.Account, password string) error {
-		if password != "hunter2" {
-			t.Errorf("password = %q", password)
+	e.mgr.ReloginFn = func(ctx context.Context, acc store.Account, creds manager.Credentials) error {
+		if creds.Password != "hunter2" {
+			t.Errorf("password = %q", creds.Password)
 		}
 		return e.store.SaveToken(ctx, store.Token{
 			AccountID: acc.ID, Access: "a", Refresh: "r",
@@ -116,7 +116,7 @@ func TestReloginAllSignsThemAllInAgain(t *testing.T) {
 func TestReloginSaysWhenAnAccountCouldNotBeSignedIn(t *testing.T) {
 	e, key := aReloginEnv(t)
 	seedSignedOut(t, e, key, "acc_1")
-	e.mgr.ReloginFn = func(ctx context.Context, acc store.Account, password string) error {
+	e.mgr.ReloginFn = func(ctx context.Context, acc store.Account, creds manager.Credentials) error {
 		return errors.New("the site refused the password")
 	}
 	var out bytes.Buffer

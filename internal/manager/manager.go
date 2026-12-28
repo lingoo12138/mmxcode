@@ -790,16 +790,33 @@ func (m *Manager) ClearRetiredNotes(ctx context.Context) error {
 // 条链还能用，重登一次只会把还能用的令牌换掉。
 var ErrNoLoginNeeded = errors.New("这个账号不用重登")
 
-// ReloginFunc signs an account in again with the password it was
-// brought in with.
-type ReloginFunc func(ctx context.Context, acc store.Account, password string) error
-
-// Relogin signs an account in again with the password it was brought
-// in with.
+// ErrNoCredentials says the account has nothing to sign in with.
 //
-// An account without a password cannot be signed in again: there is
-// nothing to sign in with. That is an error, not a silent skip — the
-// person who asked wants to know.
+// 既没有密码也没有 cookie 的账号登不回去：手里没有能用的凭据。这不是这
+// 一趟的错，是这个号从进来那天起就这样。
+var ErrNoCredentials = errors.New("这个账号没有存密码，也没有存 cookie，没法自己登回去")
+
+// Credentials are what an account can be signed in with.
+//
+// The password is the fallback; the cookie is the session that skips
+// the password step. One of them is enough.
+type Credentials struct {
+	// Password is the account's password, in the clear.
+	Password string
+	// Cookie is the account's session cookie, in the clear.
+	Cookie string
+}
+
+// ReloginFunc signs an account in again with what it was brought in
+// with.
+type ReloginFunc func(ctx context.Context, acc store.Account, creds Credentials) error
+
+// Relogin signs an account in again with the password or the cookie it
+// was brought in with.
+//
+// An account with neither a password nor a cookie cannot be signed in
+// again: there is nothing to sign in with. That is an error, not a
+// silent skip — the person who asked wants to know.
 //
 // Only an account that needs a sign-in is signed in again: one the site
 // has refused, and one whose refresh chain is dead. An account whose
@@ -830,22 +847,35 @@ func (m *Manager) Relogin(ctx context.Context, accountID string) error {
 	if err != nil {
 		return err
 	}
-	if cipher == "" {
-		return errors.New("这个账号没有存密码，没法自己登回去")
+	cookieCipher, err := m.Store.Cookie(ctx, accountID)
+	if err != nil {
+		return err
+	}
+	if cipher == "" && cookieCipher == "" {
+		return ErrNoCredentials
 	}
 	if len(m.Key) == 0 {
 		// 没有密钥，密文就开不了。密文在，说明当初是存过的，是密钥
 		// 现在没了——说清楚，别让人以为是账号的问题。
-		return errors.New("没有密码的密钥，存着的密文开不了")
+		return errors.New("没有密钥，存着的密文开不了")
 	}
-	password, err := m.Key.Open(cipher)
-	if err != nil {
-		return err
+	var password, cookie string
+	if cipher != "" {
+		password, err = m.Key.Open(cipher)
+		if err != nil {
+			return err
+		}
+	}
+	if cookieCipher != "" {
+		cookie, err = m.Key.Open(cookieCipher)
+		if err != nil {
+			return err
+		}
 	}
 	if m.ReloginFn == nil {
 		return errors.New("没有地方能重新登录")
 	}
-	if err := m.ReloginFn(ctx, acc, password); err != nil {
+	if err := m.ReloginFn(ctx, acc, Credentials{Password: password, Cookie: cookie}); err != nil {
 		// 登不回去说的是这次登录失败，不是手里那条链的事。所以令牌
 		// 不动：清空它只能毁掉一个还能用的凭据，什么也救不回来。
 		// 这里写下的只是失败的原因，状态不动 —— 链断着的号还是断着
@@ -889,7 +919,7 @@ type ReloginResult struct {
 }
 
 // ReloginAll signs in again every account that needs a sign-in and has
-// a password.
+// something to sign in with.
 //
 // It gives back how many it fixed, how many it did not, and why.
 //
@@ -897,9 +927,9 @@ type ReloginResult struct {
 // 而「一个都没试成」（连账号都没列出来）和「都试了，都登回去了」在只
 // 看着两个数字的时候是一样的——上一次那个错就是这样被藏起来的。
 //
-// An account without a password is skipped and is not a failure: it
-// was never brought in with one, so there is nothing to sign in with,
-// and that is not this round's fault.
+// An account with neither a password nor a cookie is skipped and is not
+// a failure: it was never brought in with one, so there is nothing to
+// sign in with, and that is not this round's fault.
 func (m *Manager) ReloginAll(ctx context.Context, limit int) (ReloginResult, error) {
 	var out ReloginResult
 	accounts, err := m.Store.ListAccounts(ctx)
@@ -915,13 +945,14 @@ func (m *Manager) ReloginAll(ctx context.Context, limit int) (ReloginResult, err
 		if limit > 0 && out.Fixed+out.Failed >= limit {
 			break
 		}
-		cipher, err := m.Store.Password(ctx, acc.ID)
-		if err != nil || cipher == "" {
-			continue
-		}
 		if err := m.Relogin(ctx, acc.ID); err != nil {
 			if errors.Is(err, ErrNoLoginNeeded) {
 				// 别人刚把它登回去了：这不算失败。
+				continue
+			}
+			if errors.Is(err, ErrNoCredentials) {
+				// 既没有密码也没有 cookie：这个号从进来那天起就登不回来，
+				// 不是这一趟的错。
 				continue
 			}
 			out.Failed++
