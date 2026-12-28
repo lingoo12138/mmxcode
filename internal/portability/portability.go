@@ -92,12 +92,48 @@ type recordJSON struct {
 //
 // 一个邮箱出现两次的时候只留第一条，第二条算坏行。
 func Parse(r io.Reader) ([]Record, []BadLine) {
-	var recs []Record
-	var bad []BadLine
+	raw, bad := readAll(r)
+	if len(bad) > 0 {
+		return nil, bad
+	}
+	return parseLines(raw)
+}
+
+// Read reads an account file.
+//
+// 两种形状都认：mmxcode 自己写的那份清单，和 magpie 的账号文件。后者
+// 是 magpie 自己写的形状，跟清单不一样：整个文件是一个 JSON 对象，
+// 键是 provider 的 id，值是那个账号的凭据。认得出是 magpie 的就按它
+// 读，认不出就按行读清单。
+//
+// 清单的格式只在这一处说了算：magpie 的读法也在这儿，因为 magpie 的
+// 文件也是一种进清单的东西。
+func Read(r io.Reader) ([]Record, []BadLine) {
+	raw, bad := readAll(r)
+	if len(bad) > 0 {
+		return nil, bad
+	}
+	if recs, bad, ok := parseMagpie(raw, MagpieProvider); ok {
+		return recs, bad
+	}
+	return parseLines(raw)
+}
+
+// readAll reads the whole file.
+//
+// 读不出来就是一条坏行：第 0 行。
+func readAll(r io.Reader) ([]byte, []BadLine) {
 	raw, err := io.ReadAll(r)
 	if err != nil {
 		return nil, []BadLine{{Line: 0, Reason: err.Error()}}
 	}
+	return raw, nil
+}
+
+// parseLines reads the list of accounts, line by line.
+func parseLines(raw []byte) ([]Record, []BadLine) {
+	var recs []Record
+	var bad []BadLine
 	seen := map[string]bool{}
 	for i, line := range strings.Split(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n") {
 		n := i + 1
