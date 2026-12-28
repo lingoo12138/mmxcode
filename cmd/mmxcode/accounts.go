@@ -21,6 +21,7 @@ func newAccountsCmd(e *env) *cobra.Command {
 	cmd.AddCommand(newAccountsListCmd(e))
 	cmd.AddCommand(newAccountsRemoveCmd(e))
 	cmd.AddCommand(newAccountsProxyCmd(e))
+	cmd.AddCommand(newAccountsExportCmd(e))
 	return cmd
 }
 

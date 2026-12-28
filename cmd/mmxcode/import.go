@@ -50,9 +50,12 @@ func newImportCmd(e *env) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "import",
 		Short: "按清单批量登录账号",
-		Long: "读一份每行「邮箱|密码」的清单，把这些账号自动登录进来。\n" +
-			"密码登录之后默认加密存进库里（密钥在 " + PasswordKeyEnv + "），\n" +
-			"没有这个环境变量就登录一次就丢。",
+		Long: "读一份账号清单，把这些账号自动登录进来。\n\n" +
+			"两种写法都行，混在一个文件里也行：\n" +
+			"  邮箱|密码            （老的那种）\n" +
+			"  {\"email\":\"…\",\"cookie\":\"…\"}   （新的那种，能带 cookie 和令牌）\n\n" +
+			"密码和 cookie 默认加密存进库里（密钥在 " + PasswordKeyEnv + "），\n" +
+			"没有这个环境变量就用完就丢。",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
 			if timeout > 0 {
@@ -65,9 +68,9 @@ func newImportCmd(e *env) *cobra.Command {
 			return runImport(ctx, e, cmd.OutOrStdout(), file, interval, noStore)
 		},
 	}
-	cmd.Flags().StringVar(&file, "file", "", "账号清单（每行 邮箱|密码）")
+	cmd.Flags().StringVar(&file, "file", "", "账号清单（每行 邮箱|密码，或者每行一个 JSON）")
 	cmd.Flags().DurationVar(&interval, "interval", 3*time.Second, "每个账号之间的间隔")
-	cmd.Flags().BoolVar(&noStore, "no-store-password", false, "登录成功就丢密码，不入库")
+	cmd.Flags().BoolVar(&noStore, "no-store-password", false, "登录成功就丢密码和 cookie，不入库")
 	cmd.Flags().DurationVar(&timeout, "timeout", 0, "整趟导入的时限（0 = 不限）")
 	_ = cmd.MarkFlagRequired("file")
 	return cmd
@@ -122,10 +125,17 @@ func runImport(ctx context.Context, e *env, out io.Writer, file string, interval
 		if r.OK {
 			ok++
 			fmt.Fprintf(out, "  ✔ %s\t入库成功", r.Email)
-			// 账号进来了但密码没存下，也要说：不然下一次掉线时，
-			// 这个账号只能等人手工重新入号。
+			// 走的是哪条路也要说：会话（cookie）、密码、令牌（令牌已经在
+			// 手）。后面再跟这条记录自己的话：有话才写。
+			parts := []string{}
+			if route := r.RouteName(); route != "" {
+				parts = append(parts, route)
+			}
 			if r.Message != "" {
-				fmt.Fprintf(out, "（%s）", r.Message)
+				parts = append(parts, r.Message)
+			}
+			if len(parts) > 0 {
+				fmt.Fprintf(out, "（%s）", strings.Join(parts, "；"))
 			}
 			fmt.Fprintln(out)
 			// 刚进来的账号马上读一次账本：不等调度器那一趟（15 分
@@ -152,13 +162,13 @@ func runImport(ctx context.Context, e *env, out io.Writer, file string, interval
 	fmt.Fprintf(out, "\n已处理 %d 个，成功 %d，失败 %d。\n", len(results), ok, len(results)-ok)
 	switch {
 	case keeper != nil:
-		fmt.Fprintf(out, "密码已加密入库（%s）。\n", PasswordKeyEnv)
+		fmt.Fprintf(out, "密码和 cookie 已加密入库（%s）。\n", PasswordKeyEnv)
 	case noStore:
-		fmt.Fprintln(out, "密码用完就丢（不入库）。")
+		fmt.Fprintln(out, "密码和 cookie 用完就丢（不入库）。")
 	default:
 		// 只有「没设密钥」才要说这件事：--no-store-password 是人自己
 		// 说的，说他「没有密钥」是冤枉他。
-		fmt.Fprintf(out, "密码没有存进库里（没有 %s）。\n", PasswordKeyEnv)
+		fmt.Fprintf(out, "没有 %s，密码和 cookie 用完就丢（不入库）。\n", PasswordKeyEnv)
 	}
 	if runErr != nil {
 		// 说清楚这趟是被掐断的：不是所有账号都失败了，是有人不想让它
