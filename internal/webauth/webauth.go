@@ -235,6 +235,61 @@ func (c *Client) login(ctx context.Context, email string, authToken *string, dev
 	return answer.Data, nil
 }
 
+// UseSession puts the site's session cookie into the client.
+//
+// The cookie is the session the browser got when somebody signed in
+// there. With it, the calls that approve a device code are made as
+// that signed-in browser: the site does not ask for a password again.
+//
+// The names of the cookies are given back, so that the caller can say
+// what came in: the site puts a few of its own in there, and they
+// belong to the machine they were made on.
+//
+// The cookie is kept as it was given. Picking the names out of it is
+// the caller's business, not ours.
+func (c *Client) UseSession(cookie string) ([]string, error) {
+	names, cookies := parseCookie(cookie)
+	if len(cookies) == 0 {
+		return nil, errors.New("cookie: 这串里没有一个能用的 名=值")
+	}
+	if c.http.Jar == nil {
+		return nil, errors.New("cookie: 没有地方放这个会话")
+	}
+	u, err := url.Parse(c.base + "/")
+	if err != nil {
+		return nil, err
+	}
+	c.http.Jar.SetCookies(u, cookies)
+	return names, nil
+}
+
+// parseCookie reads a "Cookie:" header into the cookies it holds.
+//
+// It is the header the browser sends: a few "name=value" pairs, with
+// ";" between them. A piece that is not "name=value" is left out: a
+// cookie that cannot be read is not a cookie.
+//
+// The names come back too: the caller says what came in, so that a
+// person can see which of the site's own cookies are in there.
+func parseCookie(text string) ([]string, []*http.Cookie) {
+	var names []string
+	var out []*http.Cookie
+	for _, piece := range strings.Split(text, ";") {
+		piece = strings.TrimSpace(piece)
+		if piece == "" {
+			continue
+		}
+		name, value, ok := strings.Cut(piece, "=")
+		name = strings.TrimSpace(name)
+		if !ok || name == "" {
+			continue
+		}
+		names = append(names, name)
+		out = append(out, &http.Cookie{Name: name, Value: strings.TrimSpace(value)})
+	}
+	return names, out
+}
+
 // Approve lets the device code in.
 //
 // The session that Password got is the permission: without it the
@@ -268,7 +323,7 @@ func (c *Client) Approve(ctx context.Context, userCode string) error {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusUnauthorized {
-		return errors.New("approve: the session is not good any more")
+		return fmt.Errorf("approve: %w", ErrSessionExpired)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		// A refusal that is not a refusal must not look like an
@@ -414,6 +469,16 @@ func rawAnswer(answer any) string {
 // It is not worth trying again: the group is not there, and it will
 // not be there in five seconds either.
 var ErrNoDefaultGroup = errors.New("device authorize: there is no default group to approve")
+
+// ErrSessionExpired is the answer when the site says the session is not
+// good any more.
+//
+// 站点答 401 就是会话没了：cookie 过期了，或者它根本不是这个站的。这个
+// 错要能认出来：它跟「密码错了」是两件事——人该知道该去换一份 cookie，
+// 而不是去改密码。
+//
+// 这不是猜站点为什么拒：401 是站点自己说的。
+var ErrSessionExpired = errors.New("the session is not good any more")
 
 // noDefaultGroupError is that answer, with the site's own words in it.
 //
