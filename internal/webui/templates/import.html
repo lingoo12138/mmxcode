@@ -1,6 +1,6 @@
 {{define "content"}}
 <div class="page-head">
-  <p class="lead">批量导入：清单每行一个账号。老写法是 <code>邮箱|密码</code>；新写法是每行一个 JSON，可以带 <code>cookie</code> 或者 <code>access_token</code>。<code>#</code> 开头的是注释。</p>
+  <p class="lead">批量导入：清单每行一个账号。老写法是 <code>邮箱|密码</code>；新写法是每行一个 JSON，可以带 <code>cookie</code> 或者 <code>access_token</code>。<code>#</code> 开头的是注释。magpie 的账号文件（<code>plugin-auth.json</code>）也认：整个传上来就行。</p>
   {{if .PasswordNote}}
   <p class="note">{{.PasswordNote}}</p>
   {{end}}
@@ -14,7 +14,7 @@
     </div>
     <div class="panel-body">
       <form id="import-form" enctype="multipart/form-data" class="toolbar">
-        <input class="grow" type="file" name="file" accept=".txt" required aria-label="上传文件">
+        <input class="grow" type="file" name="file" accept=".txt,.json" required aria-label="上传文件">
         <button type="submit" class="primary">开始</button>
       </form>
       <p class="note">不想让明文密码走网络的话，在服务器上跑 <code>mmxcode import --file accounts.txt</code> 也一样。</p>

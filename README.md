@@ -97,6 +97,14 @@ mmxcode models                   # 模型列表
 - `{"email":"a@example.com","cookie":"_sid=…"}` —— 新的那种，能带 cookie
   或者已经授权好的令牌
 
+**magpie 的账号文件也认。** magpie（`~/.config/magpie/plugin-auth.json`）里
+已经登好的 MiniMax Code (Global) 账号，直接把那个文件传到导入页或者交给
+`mmxcode import --file plugin-auth.json` 就行 —— mmxcode 自己认得那个形状，
+拿里面的令牌直接入库，一个网页登录的请求都不发。
+
+magpie 的 refresh token 是一次性的：mmxcode 刷新过之后，magpie 手里那个就
+作废了，那个号要在 magpie 那边用就得重新登一次。
+
 ```bash
 # 清单每行一个账号：邮箱|密码，# 开头是注释
 mmxcode import --file accounts.txt
