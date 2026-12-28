@@ -1559,3 +1559,30 @@ func TestAnAccountIsFoundByItsUserIDEvenWhenTheAddressIsDifferent(t *testing.T) 
 		t.Fatalf("account id = %q, want the row that was already there", res.AccountID)
 	}
 }
+
+// 没有邮箱的账号：名字用清单上写着的那个，别留一个空名字。
+//
+// 站点那边有些账号就是没有邮箱的（手机号登的那种）。magpie 的账号文件
+// 里就有一个：它在站点上没有邮箱，magpie 给的是名字。
+func TestAnAccountWithoutAnEmailTakesTheNameOfTheList(t *testing.T) {
+	st := &fakeStore{}
+	c := aChain(st)
+	c.Identity = func(ctx context.Context, access, subject string) (account.Identity, error) {
+		return account.Identity{RealUserID: "u1"}, nil
+	}
+	res, err := c.Import(context.Background(), portability.Record{
+		Name: "MiniMax000001", Access: "AAA", Refresh: "RRR", Subject: "u1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.OK {
+		t.Fatalf("res = %+v", res)
+	}
+	if len(st.rows) != 1 {
+		t.Fatalf("rows = %+v", st.rows)
+	}
+	if st.rows[0].Name != "MiniMax000001" {
+		t.Fatalf("name = %q", st.rows[0].Name)
+	}
+}

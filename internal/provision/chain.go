@@ -450,7 +450,7 @@ func (c *Chain) Import(ctx context.Context, rec portability.Record) (Result, err
 			}
 			acc := store.Account{
 				ID:        c.newID(),
-				Name:      mail,
+				Name:      nameOf(mail, rec.Name),
 				UserID:    wantUserID,
 				Email:     wantMail,
 				Status:    store.StatusActive,
@@ -817,4 +817,16 @@ func (c *Chain) newID() string {
 		return fmt.Sprintf("acc_%d", c.now().UnixMilli())
 	}
 	return "acc_" + hex.EncodeToString(b)
+}
+
+// nameOf gives the name a new account row gets.
+//
+// 名字先是邮箱：邮箱是人认得的那一样。站点那边有些账号是没有邮箱的
+// （手机号登的那种），那样的账号要是连名字都没有，页面上就是一行空白
+// ——清单上写了名字就用它。
+func nameOf(mail, name string) string {
+	if s := strings.TrimSpace(mail); s != "" {
+		return s
+	}
+	return strings.TrimSpace(name)
 }
