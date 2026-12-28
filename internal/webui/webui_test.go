@@ -2056,3 +2056,65 @@ func TestACheckinThatSignedTheAccountOutSaysSo(t *testing.T) {
 		t.Fatalf("the answer = %s, want a refusal", rec.Body.String())
 	}
 }
+
+// magpie 的账号文件：网页上传也认。
+func TestTheImportTakesAMagpieFile(t *testing.T) {
+	w, s := newTestWebUIWithConfig(t, config.Default())
+	body := &bytes.Buffer{}
+	part := multipart.NewWriter(body)
+	fw, err := part.CreateFormFile("file", "plugin-auth.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fw.Write([]byte(`{"minimax-code-global":{"type":"oauth","access":"mmoat_fake","refresh":"mmort_fake","expires":1798413702279,"realUserID":"578078539524956167","name":"MiniMax000001"}}`))
+	part.Close()
+
+	req := httptest.NewRequest(http.MethodPost, "/api/import", body)
+	req.Header.Set("Content-Type", part.FormDataContentType())
+	rec := httptest.NewRecorder()
+	w.ServeHTTP(rec, req)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("code = %d, body = %q", rec.Code, rec.Body.String())
+	}
+	var out struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	var run store.ImportRun
+	for i := 0; i < 100; i++ {
+		run, err = s.GetImportRun(context.Background(), out.ID)
+		if err == nil && !run.FinishedAt.IsZero() {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if run.Total != 1 || run.OK != 1 {
+		t.Fatalf("run = %+v", run)
+	}
+}
+
+// 那个 provider 不在文件里：说的是那句话，不是「没有能用的账号」。
+func TestTheImportSaysTheProviderIsNotThere(t *testing.T) {
+	w, _ := newTestWebUIWithConfig(t, config.Default())
+	body := &bytes.Buffer{}
+	part := multipart.NewWriter(body)
+	fw, err := part.CreateFormFile("file", "plugin-auth.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fw.Write([]byte(`{"minimax-code":{"type":"oauth","access":"mmoat_fake","refresh":"mmort_fake"}}`))
+	part.Close()
+
+	req := httptest.NewRequest(http.MethodPost, "/api/import", body)
+	req.Header.Set("Content-Type", part.FormDataContentType())
+	rec := httptest.NewRecorder()
+	w.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("code = %d, body = %q", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "minimax-code-global") {
+		t.Fatalf("body = %q", rec.Body.String())
+	}
+}

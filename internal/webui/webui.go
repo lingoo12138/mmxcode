@@ -1768,7 +1768,7 @@ func (w *WebUI) apiImport(rw http.ResponseWriter, r *http.Request) {
 				http.StatusBadRequest)
 			return
 		}
-		entries, bad = portability.Parse(strings.NewReader(body.List))
+		entries, bad = portability.Read(strings.NewReader(body.List))
 	} else {
 		// 上传的一个文件。
 		//
@@ -1792,14 +1792,29 @@ func (w *WebUI) apiImport(rw http.ResponseWriter, r *http.Request) {
 			return
 		}
 		defer file.Close()
-		entries, bad = portability.Parse(file)
+		entries, bad = portability.Read(file)
 	}
 	for _, b := range bad {
 		// 坏行的那句话里没有密码：清单的解析器把密码摘掉了。
-		log.Printf("import: 第 %d 行：%s", b.Line, b.Reason)
+		if b.Line > 0 {
+			log.Printf("import: 第 %d 行：%s", b.Line, b.Reason)
+			continue
+		}
+		// 第 0 行是整个文件的话：magpie 的那个文件里没有要找的
+		// provider 的时候就是这一条。
+		log.Printf("import: %s", b.Reason)
 	}
 	if len(entries) == 0 {
-		http.Error(rw, "清单里没有能用的账号", http.StatusBadRequest)
+		msg := "清单里没有能用的账号"
+		for _, b := range bad {
+			if b.Line == 0 && b.Reason != "" {
+				// 整个文件的话得给出去：不然人只看见「没有能用的
+				// 账号」，不知道是文件不对还是里面真的没有。
+				msg = b.Reason
+				break
+			}
+		}
+		http.Error(rw, msg, http.StatusBadRequest)
 		return
 	}
 	runID := newImportRunID()
