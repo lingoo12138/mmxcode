@@ -68,7 +68,8 @@ var tables = []table{
   last_error   TEXT,
   created_at   INTEGER NOT NULL,
   updated_at   INTEGER NOT NULL,
-  password    TEXT
+  password    TEXT,
+  cookie      TEXT
 )`,
 		copy: []copyColumn{
 			notNull("id", "''"),
@@ -82,6 +83,7 @@ var tables = []table{
 			notNull("created_at", "0"),
 			notNull("updated_at", "0"),
 			nullable("password"),
+			nullable("cookie"),
 		},
 	},
 	{

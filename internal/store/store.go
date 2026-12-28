@@ -615,7 +615,7 @@ func (s *Store) Migrate(ctx context.Context) error {
 }
 
 // schemaVersion is the version a file is at when the steps are done.
-const schemaVersion = 9
+const schemaVersion = 10
 
 // migrations are the steps, in order.
 //
@@ -630,6 +630,7 @@ var migrations = []func(ctx context.Context, conn *sql.Conn) error{
 	migrateIndexes,
 	migrateProxyGroups,
 	migrateUsageDaily,
+	migrateAccountCookie,
 }
 
 // migrateMake makes the tables that are not there.
@@ -877,6 +878,32 @@ func migrateUsageDaily(ctx context.Context, conn *sql.Conn) error {
 		}
 		if _, err := tx.ExecContext(ctx, "CREATE INDEX IF NOT EXISTS idx_usage_daily_day ON usage_daily(day)"); err != nil {
 			return fmt.Errorf("migrate: %w", err)
+		}
+		return nil
+	})
+}
+
+// migrateAccountCookie gives the accounts their cookie column.
+//
+// The column was added after the table was first made, so a file that
+// was made before it does not have it. The table is rebuilt when the
+// column is not there, and left alone when it is.
+//
+// 原来那些账号的 cookie 是空的：一个不是批量导入进来的账号没有 cookie，
+// 说它有就等于说它有一个不存在的 cookie。
+func migrateAccountCookie(ctx context.Context, conn *sql.Conn) error {
+	return runStep(ctx, conn, 10, func(tx *sql.Tx) error {
+		cols, err := columnsOf(ctx, tx, "accounts")
+		if err != nil {
+			return err
+		}
+		if _, ok := cols["cookie"]; ok {
+			return nil
+		}
+		for _, t := range tables {
+			if t.name == "accounts" {
+				return rebuildTable(ctx, tx, t)
+			}
 		}
 		return nil
 	})
@@ -1517,6 +1544,47 @@ func (s *Store) SetPassword(ctx context.Context, id, cipher string, updatedAt ti
 	return nil
 }
 
+// SetCookie writes an account's encrypted session cookie.
+//
+// The cipher text is written on its own, so that the other setters --
+// which write one column each -- do not have to know about it.
+//
+// An account that is not there is ErrNotFound: the caller believes it
+// wrote a cookie, and writing nothing is not writing one.
+func (s *Store) SetCookie(ctx context.Context, id, cipher string, updatedAt time.Time) error {
+	res, err := s.db.ExecContext(ctx, `
+		UPDATE accounts SET cookie=?, updated_at=? WHERE id=?`,
+		cipher, ms(s.stamp(updatedAt)), id)
+	if err != nil {
+		return fmt.Errorf("set the cookie of the account %s: %w", id, err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return fmt.Errorf("set the cookie of the account %s: %w", id, ErrNotFound)
+	}
+	return nil
+}
+
+// Cookie gives an account's encrypted session cookie.
+//
+// An account that was not brought in with a cookie has none, and that
+// is not an error: the text is empty.
+//
+// An account that is not there at all has no cookie either, and that
+// is not an error either: the caller asked about a cookie, and there
+// is none. A caller that cares whether the account is there asks for
+// the account.
+func (s *Store) Cookie(ctx context.Context, id string) (string, error) {
+	var cipher sql.NullString
+	err := s.db.QueryRowContext(ctx, `SELECT cookie FROM accounts WHERE id=?`, id).Scan(&cipher)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("get the cookie of the account %s: %w", id, err)
+	}
+	return cipher.String, nil
+}
+
 // Password gives an account's encrypted password.
 //
 // An account that was not brought in by a batch import has none, and
@@ -1855,6 +1923,49 @@ func (s *Store) ListAccounts(ctx context.Context) ([]Account, error) {
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("list accounts: %w", err)
+	}
+	return out, nil
+}
+
+// Credential is what an account can be signed in with, as it is
+// stored.
+//
+// 两个都是密文：钥匙在环境变量里，不在库里。
+type Credential struct {
+	// AccountID is the account it belongs to.
+	AccountID string
+	// Password is the encrypted password.
+	Password string
+	// Cookie is the encrypted session cookie.
+	Cookie string
+}
+
+// ListCredentials gives the credentials of every account.
+//
+// 密码和 cookie 是同一张表的两列：一次查完，别一个账号查一次。
+func (s *Store) ListCredentials(ctx context.Context) ([]Credential, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id, password, cookie FROM accounts ORDER BY id`)
+	if err != nil {
+		return nil, fmt.Errorf("list credentials: %w", err)
+	}
+	defer rows.Close()
+	var out []Credential
+	for rows.Next() {
+		var (
+			c        Credential
+			password sql.NullString
+			cookie   sql.NullString
+		)
+		if err := rows.Scan(&c.AccountID, &password, &cookie); err != nil {
+			return nil, fmt.Errorf("list credentials: %w", err)
+		}
+		c.Password = password.String
+		c.Cookie = cookie.String
+		out = append(out, c)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list credentials: %w", err)
 	}
 	return out, nil
 }
@@ -2258,6 +2369,40 @@ func (s *Store) GetToken(ctx context.Context, accountID string) (Token, error) {
 	t.ExpiresAt = fromMS(expiresAt)
 	t.UpdatedAt = fromMS(updatedAt)
 	return t, nil
+}
+
+// ListTokens gives every token.
+//
+// 导出要一次拿完所有账号的令牌：一个账号查一次是几千次数据库往返
+// （见《2026-11-19 请求-数据库往返设计》）。
+func (s *Store) ListTokens(ctx context.Context) ([]Token, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT account_id, access, refresh, expires_at, subject, updated_at
+		FROM tokens ORDER BY account_id`)
+	if err != nil {
+		return nil, fmt.Errorf("list tokens: %w", err)
+	}
+	defer rows.Close()
+	var out []Token
+	for rows.Next() {
+		var (
+			t         Token
+			expiresAt int64
+			updatedAt int64
+			subject   sql.NullString
+		)
+		if err := rows.Scan(&t.AccountID, &t.Access, &t.Refresh, &expiresAt, &subject, &updatedAt); err != nil {
+			return nil, fmt.Errorf("list tokens: %w", err)
+		}
+		t.Subject = subject.String
+		t.ExpiresAt = fromMS(expiresAt)
+		t.UpdatedAt = fromMS(updatedAt)
+		out = append(out, t)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list tokens: %w", err)
+	}
+	return out, nil
 }
 
 // SaveCheckin writes a day's check-in, replacing an earlier one for the
