@@ -161,6 +161,50 @@ func TestTheLineNumberIsKept(t *testing.T) {
 		t.Fatalf("the line is %d, want 2", recs[0].Line)
 	}
 }
+
+// 写出去的这份文件丢回导入的框里，还是那些账号。
+func TestTheRecordsAreWrittenAndReadBack(t *testing.T) {
+	want := []Record{
+		{Email: "a@example.com", Password: "pw", Cookie: "_sid=abc"},
+		{Email: "b@example.com", Access: "AAA", Refresh: "RRR",
+			ExpiresAt: time.Date(2026, 12, 28, 20, 0, 0, 0, time.UTC), Subject: "42"},
+	}
+	var buf strings.Builder
+	if err := Write(&buf, want); err != nil {
+		t.Fatal(err)
+	}
+	got, bad := Parse(strings.NewReader(buf.String()))
+	if len(bad) != 0 {
+		t.Fatalf("bad = %+v", bad)
+	}
+	if len(got) != 2 {
+		t.Fatalf("got %d records", len(got))
+	}
+	if got[0].Password != "pw" || got[0].Cookie != "_sid=abc" {
+		t.Fatalf("record = %+v", got[0])
+	}
+	if got[1].Access != "AAA" || got[1].Subject != "42" {
+		t.Fatalf("record = %+v", got[1])
+	}
+	if !got[1].ExpiresAt.Equal(want[1].ExpiresAt) {
+		t.Fatalf("expires = %v", got[1].ExpiresAt)
+	}
+}
+
+// 没有的字段不写上去：写一个空串上去，读的人会以为那个账号真的没有
+// 密码。
+func TestTheEmptyFieldsAreNotWritten(t *testing.T) {
+	var buf strings.Builder
+	if err := Write(&buf, []Record{{Email: "a@example.com"}}); err != nil {
+		t.Fatal(err)
+	}
+	line := strings.TrimSpace(buf.String())
+	for _, field := range []string{"password", "cookie", "access_token", "expires_at", "subject"} {
+		if strings.Contains(line, field) {
+			t.Fatalf("the line has %s: %s", field, line)
+		}
+	}
+}
 ```
 
 - [ ] **Step 2: 跑测试，看它失败**
@@ -449,6 +493,48 @@ func looksLikeEmail(s string) bool {
 	}
 	return strings.Contains(s[at+1:], ".")
 }
+
+// Write writes the records as the file the reader reads.
+//
+// 一行一个 JSON 对象，字段跟读的时候一样：写出去的这份文件丢回导入的
+// 那个框里，还是那些账号。
+func Write(w io.Writer, recs []Record) error {
+	bw := bufio.NewWriter(w)
+	for _, rec := range recs {
+		line, err := json.Marshal(toWire(rec))
+		if err != nil {
+			return fmt.Errorf("write the account %s: %w", rec.Email, err)
+		}
+		if _, err := bw.Write(append(line, '\n')); err != nil {
+			return err
+		}
+	}
+	return bw.Flush()
+}
+
+// toWire gives the shape of one line on the disk.
+//
+// 过期时间写成 RFC3339：那是人能看懂的写法，也是读的时候认的那一种。
+// 没有过期时间就不写那个字段——写一个零时间上去，读的人会以为这个令
+// 牌已经过期了。
+func toWire(rec Record) recordJSON {
+	out := recordJSON{
+		Email:      rec.Email,
+		Name:       rec.Name,
+		Password:   rec.Password,
+		Cookie:     rec.Cookie,
+		Access:     rec.Access,
+		Refresh:    rec.Refresh,
+		Subject:    rec.Subject,
+		ProxyGroup: rec.ProxyGroup,
+		ProxyURL:   rec.ProxyURL,
+		AccountID:  rec.AccountID,
+	}
+	if !rec.ExpiresAt.IsZero() {
+		out.ExpiresAt = rec.ExpiresAt.UTC().Format(time.RFC3339)
+	}
+	return out
+}
 ```
 
 - [ ] **Step 4: 跑测试，看它过**
@@ -519,6 +605,7 @@ func TestTheEmptyFieldsAreNotWritten(t *testing.T) {
 		}
 	}
 }
+
 ```
 
 - [ ] **Step 2: 跑测试，看它失败**
@@ -572,6 +659,7 @@ func toWire(rec Record) recordJSON {
 	}
 	return out
 }
+
 ```
 
 - [ ] **Step 4: 跑测试，看它过**
@@ -783,7 +871,8 @@ Expected: 失败——`undefined: s.SetCookie`、`undefined: s.ListCredentials`�
 
 ```go
 // schemaVersion is the version a file is at when the steps are done.
-const schemaVersion = 9
+const schemaVersion = 10
+
 ```
 
 改成
@@ -791,6 +880,7 @@ const schemaVersion = 9
 ```go
 // schemaVersion is the version a file is at when the steps are done.
 const schemaVersion = 10
+
 ```
 
 把迁移的那张表末尾的 `migrateUsageDaily,` 改成：
@@ -828,6 +918,7 @@ func migrateAccountCookie(ctx context.Context, conn *sql.Conn) error {
 		return nil
 	})
 }
+
 ```
 
 - [ ] **Step 5: 存取那一列**
@@ -875,6 +966,7 @@ func (s *Store) Cookie(ctx context.Context, id string) (string, error) {
 	}
 	return cipher.String, nil
 }
+
 ```
 
 在 `GetToken` 后面加：
@@ -913,6 +1005,7 @@ func (s *Store) ListTokens(ctx context.Context) ([]Token, error) {
 	}
 	return out, nil
 }
+
 ```
 
 在 `ListAccounts` 后面加：
@@ -960,6 +1053,7 @@ func (s *Store) ListCredentials(ctx context.Context) ([]Credential, error) {
 	}
 	return out, nil
 }
+
 ```
 
 - [ ] **Step 6: 跑测试，看它过**
@@ -1281,14 +1375,14 @@ func TestTheSessionCookieGoesWithTheRequest(t *testing.T) {
 
 // 一串读不出东西的 cookie 不是 cookie：得说清楚。
 func TestACookieWithoutAnythingInItIsRefused(t *testing.T) {
-	c := New(Options{BaseURL: "https://account.minimax.io"})
+	c := New(Options{BaseURL: "https://account.example.com"})
 	if _, err := c.UseSession("nothing here"); err == nil {
 		t.Fatal("no error")
 	}
 }
 
 func TestAnEmptyCookieIsRefused(t *testing.T) {
-	c := New(Options{BaseURL: "https://account.minimax.io"})
+	c := New(Options{BaseURL: "https://account.example.com"})
 	if _, err := c.UseSession(""); err == nil {
 		t.Fatal("no error")
 	}
@@ -1296,7 +1390,7 @@ func TestAnEmptyCookieIsRefused(t *testing.T) {
 
 // 值里可以有 "="：base64 的尾巴就是那么写的。
 func TestTheValueKeepsItsEqualsSigns(t *testing.T) {
-	c := New(Options{BaseURL: "https://account.minimax.io"})
+	c := New(Options{BaseURL: "https://account.example.com"})
 	names, err := c.UseSession("_sid=B1|abc==")
 	if err != nil {
 		t.Fatal(err)
@@ -1371,6 +1465,7 @@ func parseCookie(text string) ([]string, []*http.Cookie) {
 	}
 	return names, out
 }
+
 ```
 
 还要改一处：`Approve` 里站点答 401 的那一行，让那个错能认出来。
@@ -1393,6 +1488,7 @@ func parseCookie(text string) ([]string, []*http.Cookie) {
 //
 // 这不是猜站点为什么拒：401 是站点自己说的。
 var ErrSessionExpired = errors.New("the session is not good any more")
+
 ```
 
 - [ ] **Step 4: 跑测试，看它过**
@@ -1565,7 +1661,7 @@ func TestTheRunStopsInTheMiddleOfAnAccount(t *testing.T) {
 				return Result{Email: rec.Email}, &Error{Stage: StageToken, Message: "connection reset", Retry: true, Wait: time.Millisecond}
 			},
 		},
-		Sleep: func(ctx context.Context, d time.Duration) error { return ctx.Err() },
+		Sleep: func(context.Context, time.Duration) error { return ctx.Err() },
 	}
 	if _, err := r.Run(ctx, []portability.Record{{Email: "a@example.com"}}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v, want the cancellation", err)
@@ -1688,6 +1784,7 @@ type Importer struct {
 	// Import signs the account in and puts it in the database.
 	Import func(ctx context.Context, rec portability.Record) (Result, error)
 }
+
 ```
 
 - `Run` 改成：
@@ -1725,6 +1822,7 @@ func (r *Runner) Run(ctx context.Context, recs []portability.Record) ([]Result, 
 	}
 	return out, nil
 }
+
 ```
 
 - `one` 和 `resultOf` 改成：
@@ -1778,6 +1876,7 @@ func resultOf(rec portability.Record, err error) Result {
 	}
 	return res
 }
+
 ```
 
 - 在 `Result` 那个结构体后面加：
@@ -1798,6 +1897,7 @@ func (r Result) RouteName() string {
 	}
 	return ""
 }
+
 ```
 
 - [ ] **Step 4: 改两个调用点**
@@ -1889,6 +1989,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lingoo12138/mmxcode/internal/account"
 	"github.com/lingoo12138/mmxcode/internal/oauth"
 	"github.com/lingoo12138/mmxcode/internal/portability"
 	"github.com/lingoo12138/mmxcode/internal/webauth"
@@ -1943,9 +2044,9 @@ func TestBothWaysFailingAreBothSaid(t *testing.T) {
 	c := aChain(&fakeStore{})
 	web := c.Web.(*fakeWeb)
 	web.sessionErr = errors.New("the session is not good any more")
-	web.passwordErrs = []error{errors.New("wrong password")}
+	web.passwordErrs = []error{&webauth.SiteError{Code: 1200046}}
 
-	_, err := c.signIn(context.Background(), "a@example.com", "hunter2", "_sid=abc")
+	_, _, err := c.signIn(context.Background(), "a@example.com", "hunter2", "_sid=abc")
 	if err == nil {
 		t.Fatal("no error")
 	}
@@ -2039,6 +2140,110 @@ func TestAnExpiredTokenWithNoRefreshIsSaid(t *testing.T) {
 	}
 	if !strings.Contains(pe.Message, "刷新令牌") {
 		t.Fatalf("message = %q", pe.Message)
+	}
+}
+
+// 导进来的 cookie 要存进库里：以后掉线了还得用它。
+func TestTheImportStoresTheCookie(t *testing.T) {
+	st := &fakeStore{}
+	c := aChain(st)
+	c.Keeper = func(text string) (string, error) { return "cipher:" + text, nil }
+
+	res, err := c.Import(context.Background(), portability.Record{
+		Email: "a@example.com", Password: "hunter2", Cookie: "_sid=abc",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.OK {
+		t.Fatalf("res = %+v", res)
+	}
+	if len(st.cookie) != 1 || st.cookie[0] != "acc_1:cipher:_sid=abc" {
+		t.Fatalf("cookies = %v", st.cookie)
+	}
+	if len(st.password) != 1 || st.password[0] != "acc_1:cipher:hunter2" {
+		t.Fatalf("passwords = %v", st.password)
+	}
+	if res.Stage != StageSession {
+		t.Fatalf("stage = %q", res.Stage)
+	}
+}
+
+// cookie 里有什么名字，要说出来：人得知道站点那几样是不是在里面。
+func TestTheImportSaysWhatCookiesCameIn(t *testing.T) {
+	st := &fakeStore{}
+	c := aChain(st)
+	res, err := c.Import(context.Background(), portability.Record{
+		Email: "a@example.com", Cookie: "_sid=abc",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(res.Message, "cookie:") {
+		t.Fatalf("message = %q", res.Message)
+	}
+}
+
+// 令牌那条路：一个网页登录的请求都不发。
+func TestTheImportWithATokenDoesNotTouchTheWeb(t *testing.T) {
+	st := &fakeStore{}
+	c := aChain(st)
+	web := c.Web.(*fakeWeb)
+
+	res, err := c.Import(context.Background(), portability.Record{
+		Email: "a@example.com", Access: "AAA", Refresh: "RRR", Subject: "42",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.OK {
+		t.Fatalf("res = %+v", res)
+	}
+	if len(web.probed) != 0 || len(web.signed) != 0 || len(web.approved) != 0 {
+		t.Fatalf("the web was talked to: %+v", web)
+	}
+	if res.Stage != StageToken {
+		t.Fatalf("stage = %q", res.Stage)
+	}
+	if len(st.tokens) != 1 || st.tokens[0] != "acc_1:RRR" {
+		t.Fatalf("tokens = %v", st.tokens)
+	}
+}
+
+// 令牌废了又没有刷新令牌：这个号活不过今天。
+func TestTheImportWithARefusedTokenSaysSo(t *testing.T) {
+	c := aChain(&fakeStore{})
+	c.Identity = func(ctx context.Context, access, subject string) (account.Identity, error) {
+		return account.Identity{}, errors.New("the token is refused")
+	}
+	_, err := c.Import(context.Background(), portability.Record{
+		Email: "a@example.com", Access: "OLD",
+	})
+	if err == nil {
+		t.Fatal("no error")
+	}
+	var pe *Error
+	if !errors.As(err, &pe) {
+		t.Fatalf("err = %v", err)
+	}
+	if !strings.Contains(pe.Message, "刷新令牌") {
+		t.Fatalf("message = %q", pe.Message)
+	}
+}
+
+// 记录里带了出口，就把这个新账号的出口设上。
+func TestTheImportSetsTheOutletTheRecordNames(t *testing.T) {
+	st := &fakeStore{}
+	c := aChain(st)
+	_, err := c.Import(context.Background(), portability.Record{
+		Email: "a@example.com", Password: "hunter2",
+		ProxyGroup: "g1", ProxyURL: "http://127.0.0.1:7890",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(st.groups) != 1 || st.groups[0] != "acc_1:http://127.0.0.1:7890" {
+		t.Fatalf("groups = %v", st.groups)
 	}
 }
 ```
@@ -2241,6 +2446,14 @@ type Web interface {
 	// 会话那条路用它：cookie 是别的机器登出来的，站点认它。
 	UseSession(cookie string) ([]string, error)
 }
+
+// The real ones fit the interfaces, so that a caller can put them in
+// without an adapter.
+var (
+	_ Web   = (*webauth.Client)(nil)
+	_ Store = (*store.Store)(nil)
+)
+
 ```
 
 - `Chain` 结构体里，`Keeper` 那一项后面加上：
@@ -2264,6 +2477,84 @@ type Web interface {
 // 函数体跟原来的 SignIn 一个字不差：只是改了名字，签名里少了一个
 // cookie。
 func (c *Chain) signInPassword(ctx context.Context, email, password string) (*oauth.Token, error) {
+	if c.Web == nil {
+		return nil, &Error{Stage: StageProbe, Message: "没有站点可说话"}
+	}
+	if c.Start == nil {
+		return nil, &Error{Stage: StageToken, Message: "没有设备码可等"}
+	}
+	d, err := step(ctx, c, func() (*oauth.Device, error) {
+		dev, err := c.Start(ctx)
+		if err != nil {
+			return nil, c.startError(ctx, err)
+		}
+		return dev, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	deviceID, err := step(ctx, c, func() (string, error) {
+		id, err := c.Web.RegisterDevice(ctx)
+		if err != nil {
+			return "", c.registerError(ctx, err)
+		}
+		return id, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	// The page the sign-in sends the browser back to is the page that
+	// shows the code. The site builds this path itself when it says a
+	// login is needed.
+	redirect := "/oauth-authorize?client_id=" + url.QueryEscape(site.ClientID) +
+		"&user_code=" + url.QueryEscape(d.UserCode)
+
+	if err := stepErr(ctx, c, func() error {
+		if err := c.Web.Probe(ctx, email, deviceID, redirect); err != nil {
+			return c.webError(ctx, StageProbe, err)
+		}
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	if err := stepErr(ctx, c, func() error {
+		if err := c.Web.Password(ctx, email, password, deviceID, redirect); err != nil {
+			return c.webError(ctx, StagePassword, err)
+		}
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	if err := stepErr(ctx, c, func() error {
+		if err := c.Web.Approve(ctx, d.UserCode); err != nil {
+			if errors.Is(err, webauth.ErrNoDefaultGroup) {
+				// 有好几个组、没有一个是默认的：重试多少次都一样，而且这
+				// 一条得把站点答的原文带着 —— 人得看见站点到底答了什么，
+				// 才知道是去站点上设默认组，还是我们没认出来。
+				return &Error{Stage: StageApprove, Message: err.Error()}
+			}
+			return c.webError(ctx, StageApprove, err)
+		}
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	if c.Poll == nil {
+		return nil, &Error{Stage: StageToken, Message: "没有地方等这个令牌"}
+	}
+	tok, err := step(ctx, c, func() (*oauth.Token, error) {
+		t, err := c.Poll(ctx, d)
+		if err != nil {
+			return nil, c.pollError(ctx, err)
+		}
+		return t, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return tok, nil
+}
+
 ```
 
 - 在它前面加上新的 `SignIn`：
@@ -2283,6 +2574,7 @@ func (c *Chain) SignIn(ctx context.Context, email, password, cookie string) (*oa
 	tok, _, err := c.signIn(ctx, email, password, cookie)
 	return tok, err
 }
+
 ```
 
 - [ ] **Step 5: 假站点也得会塞 cookie**
@@ -2301,6 +2593,7 @@ func (c *Chain) SignIn(ctx context.Context, email, password, cookie string) (*oa
 并在 `fakeWeb` 的方法里加上：
 
 ```go
+// UseSession puts a cookie in, the way the real client does.
 func (w *fakeWeb) UseSession(cookie string) ([]string, error) {
 	w.sessions = append(w.sessions, cookie)
 	if w.sessionErr != nil {
@@ -2308,6 +2601,7 @@ func (w *fakeWeb) UseSession(cookie string) ([]string, error) {
 	}
 	return []string{"_sid"}, nil
 }
+
 ```
 
 `fakeWeb` 的 `Approve` 改成先答 `approveErr`：
@@ -2315,11 +2609,9 @@ func (w *fakeWeb) UseSession(cookie string) ([]string, error) {
 ```go
 func (w *fakeWeb) Approve(ctx context.Context, userCode string) error {
 	w.approved = append(w.approved, userCode)
-	if w.approveErr != nil {
-		return w.approveErr
-	}
-	return nil
+	return w.approveErr
 }
+
 ```
 
 - [ ] **Step 6: 给令牌一个能读出 subject 的口子**
@@ -2341,6 +2633,7 @@ func Subject(access string) (subject string, ok bool) {
 	subject, _, ok = claims(access)
 	return subject, ok
 }
+
 ```
 
 - [ ] **Step 7: 把链接到命令行的重登上**
@@ -2348,10 +2641,16 @@ func Subject(access string) (subject string, ok bool) {
 `cmd/mmxcode/import.go` 里的 `reloginFn` 改成：
 
 ```go
+// reloginFn makes the function that signs an account in again.
+//
+// The account is already in the database: only the token is new. The
+// way out is the account's own: the address it carries, or the global
+// default when it carries none. The sign-in comes from where the
+// account usually comes from.
 func (e *env) reloginFn() manager.ReloginFunc {
-	return func(ctx context.Context, acc store.Account, password string) error {
+	return func(ctx context.Context, acc store.Account, creds manager.Credentials) error {
 		chain := e.chain(e.egr.Resolve(acc), nil)
-		tok, err := chain.SignIn(ctx, acc.Email, password, "")
+		tok, err := chain.SignIn(ctx, acc.Email, creds.Password, creds.Cookie)
 		if err != nil {
 			return err
 		}
@@ -2365,6 +2664,7 @@ func (e *env) reloginFn() manager.ReloginFunc {
 		})
 	}
 }
+
 ```
 
 - [ ] **Step 8: 跑测试，看它过**
@@ -2497,6 +2797,7 @@ func TestTheImportSetsTheOutletTheRecordNames(t *testing.T) {
 		t.Fatalf("groups = %v", st.groups)
 	}
 }
+
 ```
 
 `routes_test.go` 的 import 那一段加上 `account`（其余的照旧，Task 7 已经写好了）：
@@ -2519,6 +2820,10 @@ Expected: 失败——`c.Import` 的第二个参数要 `portability.Record`。
 - `Store` 接口加上 `SetCookie`：
 
 ```go
+// Store is where an imported account goes.
+//
+// 找和建要在一个事务里：不然两个并发的导入会各自看见「还没有」这一
+// 行，然后各建一行——同一个站点账号两行都是活的。
 type Store interface {
 	// Tx runs fn inside one write transaction.
 	Tx(ctx context.Context, fn func(store.Tx) error) error
@@ -2534,6 +2839,7 @@ type Store interface {
 	// SetAccountOutlet writes the account's outlet.
 	SetAccountOutlet(ctx context.Context, id, url, group string, updatedAt time.Time) error
 }
+
 ```
 
 - `Import` 整个换成这样（中间找和建那一段跟原来一个��不差）：
@@ -2770,6 +3076,7 @@ func (c *Chain) Import(ctx context.Context, rec portability.Record) (Result, err
 	return Result{Email: email, OK: true, Stage: route, AccountID: row.ID,
 		Message: strings.Join(notes, "；")}, nil
 }
+
 ```
 
 - `keep` 换成这样：
@@ -2819,6 +3126,7 @@ func (c *Chain) setOutlet(ctx context.Context, id, url, group string, now time.T
 	}
 	return notes
 }
+
 ```
 
 - [ ] **Step 4: 改那三十五处调用（用脚本，别手改）**
@@ -2852,12 +3160,14 @@ PYEOF
 - 假库要会存 cookie：`fakeStore` 的结构体加上 `cookie []string`，`snapshot` 结构体加上 `cookie []string`，`snapshot()` 里加上 `cookie: append([]string(nil), s.cookie...),`，`restore()` 里加上 `s.cookie = before.cookie`，再加上这个方法：
 
 ```go
+// SetCookie writes the account's session cookie.
 func (s *fakeStore) SetCookie(ctx context.Context, id, cipher string, updatedAt time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.cookie = append(s.cookie, id+":"+cipher)
 	return nil
 }
+
 ```
 
 - `TestAnImportKeepsTheAddressThatIsThere` 上面那段注释改成：
@@ -2975,6 +3285,7 @@ func TestAnAccountWithNothingToSignInWithSaysSo(t *testing.T) {
 		t.Fatalf("error = %v, want the no-credentials one", err)
 	}
 }
+
 ```
 
 （`newTestManager(t, nil)` 这个包里已经有了：它开好一个库，什么都不连。`bytes`、`secret`、`errors` 这几个 import 那个文件里已经有了。）
@@ -3003,6 +3314,7 @@ type Credentials struct {
 // ReloginFunc signs an account in again with what it was brought in
 // with.
 type ReloginFunc func(ctx context.Context, acc store.Account, creds Credentials) error
+
 ```
 
 - 在 `ErrNoLoginNeeded` 后面加：
@@ -3013,6 +3325,7 @@ type ReloginFunc func(ctx context.Context, acc store.Account, creds Credentials)
 // 既没有密码也没有 cookie 的账号登不回去：手里没有能用的凭据。这不是这
 // 一趟的错，是这个号从进来那天起就这样。
 var ErrNoCredentials = errors.New("这个账号没有存密码，也没有存 cookie，没法自己登回去")
+
 ```
 
 - `Relogin` 里读密码的那一段换成：
@@ -3114,6 +3427,12 @@ PYEOF
 `cmd/mmxcode/import.go` 里的 `reloginFn` 改成：
 
 ```go
+// reloginFn makes the function that signs an account in again.
+//
+// The account is already in the database: only the token is new. The
+// way out is the account's own: the address it carries, or the global
+// default when it carries none. The sign-in comes from where the
+// account usually comes from.
 func (e *env) reloginFn() manager.ReloginFunc {
 	return func(ctx context.Context, acc store.Account, creds manager.Credentials) error {
 		chain := e.chain(e.egr.Resolve(acc), nil)
@@ -3131,6 +3450,7 @@ func (e *env) reloginFn() manager.ReloginFunc {
 		})
 	}
 }
+
 ```
 
 - [ ] **Step 6: 跑测试，看它过**
@@ -3263,9 +3583,12 @@ func TestTheExportWritesTheWholeAccount(t *testing.T) {
 // 没有密钥的时候密码和 cookie 不写进去：写一份看着齐全、其实登不进去的
 // 文件，比不写更坏。
 func TestTheExportWithoutAKeyKeepsTheSecretsOut(t *testing.T) {
-	t.Setenv(PasswordKeyEnv, "")
+	// 先有密钥：账号是拿它加密存进去的。
+	t.Setenv(PasswordKeyEnv, base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32)))
 	e := testEnv(t)
 	seedExportAccount(t, e, aTestKey(t))
+	// 密钥没了：库里的密文开不了，导出的一份就不该有那两样。
+	t.Setenv(PasswordKeyEnv, "")
 
 	path := filepath.Join(t.TempDir(), "out.jsonl")
 	cmd := newAccountsExportCmd(e)
@@ -3337,7 +3660,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"io"
 	"os"
 	"strings"
 
@@ -3550,13 +3872,18 @@ git commit -m "feat(export): 命令行导出账号 —— 明文文件，坏行�
 package webui
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lingoo12138/mmxcode/internal/portability"
+	"github.com/lingoo12138/mmxcode/internal/provision"
+	"github.com/lingoo12138/mmxcode/internal/store"
 )
 
 // 导出的那份是一个文件，浏览器会把它存下来。
@@ -3721,6 +4048,7 @@ func (w *WebUI) apiAccountsExport(rw http.ResponseWriter, r *http.Request) {
 		log.Printf("export: %v", err)
 	}
 }
+
 ```
 
 - `apiImport` 里那两处类型改成：
@@ -4014,7 +4342,12 @@ def whole_list(plan_path):
 internal/portability/portability.go
 internal/portability/portability_test.go
 internal/portability/export.go
+internal/store/credentials_test.go
+internal/webauth/session_test.go
+internal/provision/provision_test.go
 internal/provision/routes.go
+internal/provision/routes_test.go
+internal/webui/export_test.go
 cmd/mmxcode/export.go
 cmd/mmxcode/export_test.go
 ```
@@ -4029,7 +4362,12 @@ python -I docs/superpowers/tools/sync_plan.py \
   internal/portability/portability.go \
   internal/portability/portability_test.go \
   internal/portability/export.go \
+  internal/store/credentials_test.go \
+  internal/webauth/session_test.go \
+  internal/provision/provision_test.go \
   internal/provision/routes.go \
+  internal/provision/routes_test.go \
+  internal/webui/export_test.go \
   cmd/mmxcode/export.go \
   cmd/mmxcode/export_test.go
 
@@ -4045,7 +4383,7 @@ python -I docs/superpowers/tools/check_plan_fences.py \
 
 Expected:
 
-- `sync_plan.py`：`synced 6 file(s)`
+- `sync_plan.py`：`synced 11 file(s)`
 - `refresh_plan_blocks.py`：`0 declaration(s) not found`（有 not found 的，就是计划里写了、仓库里还没有的声明 —— 那些要么补进仓库，要么从计划里删掉）
 - `check_plan_files.py`：`unparseable: 0, stale declarations: 0`，而且没有 `plan does not carry …`
 - `check_plan_fences.py`：`0 problem(s)`

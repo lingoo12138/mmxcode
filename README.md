@@ -62,6 +62,7 @@ mmxcode accounts proxy <id> --url http://127.0.0.1:7890
 mmxcode accounts proxy <id> --group clash
 mmxcode groups list                # 列出出口组
 mmxcode import --file accounts.txt  # 批量导入账号
+mmxcode accounts export --file accounts.jsonl  # 导出账号（明文）
 mmxcode relogin --all             # 把断了的账号登回去
 mmxcode checkin                  # 给所有账号签到
 mmxcode usage                    # 积分汇总
@@ -89,11 +90,19 @@ mmxcode models                   # 模型列表
 
 ### 批量导入
 
-一份清单就能把一堆账号登进来。每行一个账号，写成 `邮箱|密码`，`#` 开头是注释，空行跳过：
+一份清单就能把一堆账号登进来。每行一个账号，两种写法都行，混在一个文件里
+也行：
+
+- `邮箱|密码` —— 老的那种，`#` 开头是注释，空行跳过
+- `{"email":"a@example.com","cookie":"_sid=…"}` —— 新的那种，能带 cookie
+  或者已经授权好的令牌
 
 ```bash
 # 清单每行一个账号：邮箱|密码，# 开头是注释
 mmxcode import --file accounts.txt
+
+# 新写法：每行一个 JSON，能带 cookie 或者令牌
+mmxcode import --file accounts.jsonl
 
 # 每个账号之间隔多久
 mmxcode import --file accounts.txt --interval 5s
@@ -101,21 +110,22 @@ mmxcode import --file accounts.txt --interval 5s
 # 整趟导入最多跑多久
 mmxcode import --file accounts.txt --timeout 30m
 
-# 登录成功就丢密码，不入库
+# 登录成功就丢密码和 cookie，不入库
 mmxcode import --file accounts.txt --no-store-password
 ```
 
 导入走的是网页登录那一路（设备码 → 密码登录 → 批准 → 换令牌），所以只需要
 账号的邮箱和密码，不需要人点浏览器。
 
-**密码存不存。** 登录成功以后密码会加密存进库里（AES-256-GCM），密钥从环境
+**密码和 cookie 存不存。** 登录成功以后密码和 cookie 会加密存进库里
+（AES-256-GCM），密钥从环境
 变量 `MMXCODE_PASSWORD_KEY` 来（base64 的 32 字节）：
 
 ```bash
 export MMXCODE_PASSWORD_KEY=$(head -c 32 /dev/urandom | base64)
 ```
 
-不设这个变量，密码登录一次就丢：账号掉线了就得自己再登一次。设了，
+不设这个变量，密码和 cookie 用完就丢：账号掉线了就得自己再登一次。设了，
 掉线的账号可以自己登回去。
 
 **掉线的账号自己登回去。** 默认是关的 —— 要开就在配置文件里写：
@@ -153,13 +163,32 @@ mmxcode relogin --account acc_123  # 只登这一个
 - **上传一个文件**（批量那一份，8 MB 以内）
 - **贴一段清单**（手写那一份，页面上的长输入框，**最多 100 行**）
 
-两种交的是同一种清单：每行 `邮箱|密码`，`#` 开头是注释。旁边还有一页
+两种交的是同一种清单：每行 `邮箱|密码`，或者每行一个 JSON（能带 cookie 或者
+令牌），`#` 开头是注释。旁边还有一页
 「重登」，列出断了的账号，一个一个登回去，或者一次全登。
 
 上传这一页**一直开着**，配不配 `server.api_keys` 都一样：能不能传看的是有没有
 登录后台（那把 key 就是后台登录密钥）。明文密码走不走网络，是登录的人自己的
 选择 —— 不想让它出本机，就在服务器上跑 `mmxcode import --file accounts.txt`，
 格式跟上传的一样。
+
+### 带 cookie 的账号
+
+站点的网页登录现在有人机验证，本项目登不进去。绕过去的办法是：在别的机器
+上把账号登好，把那个会话的 cookie 拿过来，导进这个项目。
+
+mmxcode import --file accounts-with-cookie.jsonl
+
+清单里带 `cookie` 的账号走的是会话那条路：它跳过密码登录那一步，直接拿
+这个会话去批准设备码。cookie 会加密存进库里，跟密码一个待遇。
+
+**导出。** 账号连着凭据一起能导出成一个文件（`mmxcode accounts export
+--file accounts.jsonl`，页面上也有「导出全部」和「导出选中」）。**那个文件
+里是明文的邮箱、密码、cookie 和令牌** —— 它就是一把能登进去的钥匙，跟
+钥匙放在一起，别往上传。打到标准输出的时候，那句提醒写在 stderr 上，不
+弄脏管道。
+
+**搬机器的顺序**：先在老机器上导出，停下老机器，再在新机器上导入。
 
 ### 批量导入的配置
 
@@ -614,7 +643,7 @@ compose 做的事：
 | 变量 | 干什么 |
 |---|---|
 | `MMXCODE_API_KEYS` | 网关的 key，**也是后台登录那把**。镜像里不带它。多把用逗号隔开。 |
-| `MMXCODE_PASSWORD_KEY` | 导入用的密码加密密钥（base64 的 32 字节）。不设就不存密码。 |
+| `MMXCODE_PASSWORD_KEY` | 导入用的密码和 cookie 的加密密钥（base64 的 32 字节）。不设就不存。 |
 | `MMXCODE_PROXY_DEFAULT` | 全局出口。默认 `http://host.docker.internal:7890`（容器里访问宿主机的代理要写 `host.docker.internal`，compose 里已经配好）。 |
 | `MMXCODE_DATA_DIR` | 数据目录的挂载源（宿主机侧）。默认是命名卷。 |
 | `MMXCODE_CONFIG_FILE` | 挂进容器的配置文件（宿主机路径）。默认是仓库里的 `config.docker.yaml`。 |

@@ -1,0 +1,12 @@
+# 这个计划从头写的文件：它们在计划里是整文件带过来的。
+internal/portability/portability.go
+internal/portability/portability_test.go
+internal/portability/export.go
+internal/store/credentials_test.go
+internal/webauth/session_test.go
+internal/provision/provision_test.go
+internal/provision/routes.go
+internal/provision/routes_test.go
+internal/webui/export_test.go
+cmd/mmxcode/export.go
+cmd/mmxcode/export_test.go

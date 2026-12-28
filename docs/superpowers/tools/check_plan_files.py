@@ -62,6 +62,23 @@ WHOLE = [
 ]
 
 
+def whole_list(plan_path):
+    """The files this plan is supposed to carry, whole.
+
+    每个计划带一张自己的表：<计划名>.whole.txt，写在那张表里的文件必须
+    在计划里原样出现。没有这张表就用上面那张。
+    """
+    side = os.path.splitext(plan_path)[0] + ".whole.txt"
+    if not os.path.exists(side):
+        return WHOLE
+    out = []
+    for line in io.open(side, encoding="utf-8"):
+        line = line.strip()
+        if line and not line.startswith("#"):
+            out.append(line)
+    return out
+
+
 def decl_name(line):
     m = DECL.match(line)
     if not m:
@@ -137,7 +154,7 @@ def main():
             print("block %d: %s is not in the repo as it is" % (i, name))
 
     # The whole files the plan says it carries.
-    for w in WHOLE:
+    for w in whole_list(plan_path):
         path = os.path.join(repo, w.replace("/", os.sep))
         if not os.path.exists(path):
             print("not in the repo yet: " + w)
