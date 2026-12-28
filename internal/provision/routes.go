@@ -139,6 +139,11 @@ func (c *Chain) signInToken(ctx context.Context, rec portability.Record) (*oauth
 		return nil, false, &Error{Stage: StageToken,
 			Message: "令牌到期了，刷新也失败：" + errMessage(err)}
 	}
+	if fresh.Subject == "" {
+		// 站点给的是不透明的令牌（不是 JWT），读不出 subject。签名要
+		// 用的那个用户 id 得带过去：换了个令牌不等于换了个人。
+		fresh.Subject = tok.Subject
+	}
 	return fresh, true, nil
 }
 

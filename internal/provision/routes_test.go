@@ -265,3 +265,27 @@ func TestTheImportSetsTheOutletTheRecordNames(t *testing.T) {
 		t.Fatalf("groups = %v", st.groups)
 	}
 }
+
+// 刷新出来的令牌读不出 subject：原来的那个要带过去。
+//
+// 站点给的是不透明的令牌（不是 JWT），读不出 claims。签名要用的那个
+// 用户 id 得带着走：换了个令牌不等于换了个人。
+func TestTheSubjectGoesWithTheRefreshedToken(t *testing.T) {
+	c := aChain(&fakeStore{})
+	c.Refresh = func(ctx context.Context, refresh string) (*oauth.Token, error) {
+		return &oauth.Token{Access: "NEW", Refresh: "NEWREF"}, nil
+	}
+	tok, done, err := c.signInToken(context.Background(), portability.Record{
+		Email: "a@example.com", Access: "OLD", Refresh: "RRR", Subject: "42",
+		ExpiresAt: time.Unix(1700000000, 0),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !done {
+		t.Fatal("it was not refreshed")
+	}
+	if tok.Subject != "42" {
+		t.Fatalf("subject = %q", tok.Subject)
+	}
+}
