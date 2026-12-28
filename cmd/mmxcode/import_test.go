@@ -237,3 +237,45 @@ func TestTheImportGoesOutOfTheGlobalDefault(t *testing.T) {
 		t.Fatal("the chain is not there")
 	}
 }
+
+// magpie 的账号文件：命令行认得出来。
+//
+// magpie 的文件跟清单长得不一样（整个是一个 JSON 对象），但里面装的是
+// 同一样东西：账号的令牌。
+func TestTheImportTakesAMagpieFile(t *testing.T) {
+	e := aFakeEnv(t)
+	var got []portability.Record
+	e.makeRunner = func(interval time.Duration, keeper func(string) (string, error)) *provision.Runner {
+		return &provision.Runner{
+			Importer: &provision.Importer{
+				Import: func(ctx context.Context, rec portability.Record) (provision.Result, error) {
+					got = append(got, rec)
+					return provision.Result{Email: rec.Email, OK: true,
+						AccountID: "acc_1", Stage: provision.StageToken}, nil
+				},
+			},
+			Interval: interval,
+			Sleep:    func(context.Context, time.Duration) error { return nil },
+		}
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "plugin-auth.json")
+	body := `{"minimax-code-global":{"type":"oauth","access":"mmoat_fake","refresh":"mmort_fake",
+		"expires":1798413702279,"realUserID":"578078539524956167","name":"MiniMax000001"}}`
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out := &bytes.Buffer{}
+	if err := runImport(context.Background(), e, out, path, 0, true); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("got %d records: %+v", len(got), got)
+	}
+	if got[0].Access != "mmoat_fake" || got[0].Subject != "578078539524956167" {
+		t.Fatalf("record = %+v", got[0])
+	}
+	if !strings.Contains(out.String(), "令牌") {
+		t.Fatalf("out = %q", out.String())
+	}
+}

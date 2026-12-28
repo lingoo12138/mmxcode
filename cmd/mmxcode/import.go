@@ -85,12 +85,18 @@ func runImport(ctx context.Context, e *env, out io.Writer, file string, interval
 	if err != nil {
 		return err
 	}
-	entries, bad := portability.Parse(bytes.NewReader(raw))
+	entries, bad := portability.Read(bytes.NewReader(raw))
 	fmt.Fprintf(out, "读入 %d 个账号。\n", len(entries))
 	for _, b := range bad {
 		// 坏行的那句话里没有密码：清单的解析器把密码摘掉了，
 		// 这一行是要写进数据库的导入留痕里的。
-		fmt.Fprintf(out, "第 %d 行：%s（%s）\n", b.Line, b.Reason, b.Text)
+		if b.Line > 0 {
+			fmt.Fprintf(out, "第 %d 行：%s（%s）\n", b.Line, b.Reason, b.Text)
+			continue
+		}
+		// 第 0 行是整个文件的话，不是某一行的话：magpie 的那个文件里
+		// 没有要找的 provider 的时候就是这一条。
+		fmt.Fprintf(out, "%s\n", b.Reason)
 	}
 	if len(entries) == 0 {
 		return fmt.Errorf("清单里没有能用的账号")
