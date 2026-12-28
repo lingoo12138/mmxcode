@@ -395,18 +395,31 @@ func magpieText(e magpieEntry, key string) string {
 把
 
 ```go
+// Parse reads the file.
+//
+// 两种行，按行分辨：去掉行首空格后第一个字符是 "{" 的是 JSON 行，其
+// 它的是老的 "邮箱|密码" 行。两种行可以混在一个文件里。
+//
+// 一个邮箱出现两次的时候只留第一条，第二条算坏行。
 func Parse(r io.Reader) ([]Record, []BadLine) {
-	var recs []Record
-	var bad []BadLine
-	raw, err := io.ReadAll(r)
-	if err != nil {
-		return nil, []BadLine{{Line: 0, Reason: err.Error()}}
+	raw, bad := readAll(r)
+	if len(bad) > 0 {
+		return nil, bad
 	}
+	return parseLines(raw)
+}
+
 ```
 
 改成
 
 ```go
+// Parse reads the file.
+//
+// 两种行，按行分辨：去掉行首空格后第一个字符是 "{" 的是 JSON 行，其
+// 它的是老的 "邮箱|密码" 行。两种行可以混在一个文件里。
+//
+// 一个邮箱出现两次的时候只留第一条，第二条算坏行。
 func Parse(r io.Reader) ([]Record, []BadLine) {
 	raw, bad := readAll(r)
 	if len(bad) > 0 {
@@ -450,9 +463,36 @@ func readAll(r io.Reader) ([]byte, []BadLine) {
 func parseLines(raw []byte) ([]Record, []BadLine) {
 	var recs []Record
 	var bad []BadLine
+	seen := map[string]bool{}
+	for i, line := range strings.Split(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n") {
+		n := i + 1
+		text := strings.TrimSpace(line)
+		if text == "" || strings.HasPrefix(text, "#") {
+			continue
+		}
+		rec, reason := parseLine(text)
+		if reason != "" {
+			bad = append(bad, BadLine{Line: n, Text: badText(rec, text), Reason: reason})
+			continue
+		}
+		key := strings.ToLower(rec.Email)
+		if key != "" {
+			if seen[key] {
+				bad = append(bad, BadLine{Line: n, Text: rec.Email, Reason: "已有这个账号"})
+				continue
+			}
+			seen[key] = true
+		}
+		rec.Line = n
+		recs = append(recs, rec)
+	}
+	return recs, bad
+}
+
 ```
 
-（`parseLines` 的其余部分就是原来 `Parse` 的其余部分，一字不改；函数结尾的 `return recs, bad` 也一样。）
+（`parseLines` 的函数体就是原来 `Parse` 的函数体，一字不改：`Parse` 现在
+只管把文件读完，剩下的交给它。）
 
 - [ ] **Step 5: 跑测试，看着它通过**
 
@@ -520,6 +560,7 @@ func TestAnAccountWithoutAnEmailTakesTheNameOfTheList(t *testing.T) {
 		t.Fatalf("name = %q", st.rows[0].Name)
 	}
 }
+
 ```
 
 - [ ] **Step 2: 跑测试，看着它失败**
@@ -562,6 +603,7 @@ func nameOf(mail, name string) string {
 	}
 	return strings.TrimSpace(name)
 }
+
 ```
 
 - [ ] **Step 4: 跑测试，看着它通过**
@@ -621,6 +663,7 @@ func TestTheSubjectGoesWithTheRefreshedToken(t *testing.T) {
 		t.Fatalf("subject = %q", tok.Subject)
 	}
 }
+
 ```
 
 - [ ] **Step 2: 跑测试，看着它失败**
@@ -735,6 +778,7 @@ func TestTheImportTakesAMagpieFile(t *testing.T) {
 		t.Fatalf("out = %q", out.String())
 	}
 }
+
 ```
 
 - [ ] **Step 2: 跑测试，看着它失败**
@@ -819,41 +863,45 @@ Co-Authored-By: Claude Code <noreply@anthropic.com>"
 在 `internal/webui/webui_test.go` 末尾加：
 
 ```go
-// magpie 的账号文件：网页上传也认。
+// magpie 的账号文件：命令行认得出来。
+//
+// magpie 的文件跟清单长得不一样（整个是一个 JSON 对象），但里面装的是
+// 同一样东西：账号的令牌。
 func TestTheImportTakesAMagpieFile(t *testing.T) {
-	w, s := newTestWebUIWithConfig(t, config.Default())
-	body := &bytes.Buffer{}
-	part := multipart.NewWriter(body)
-	fw, err := part.CreateFormFile("file", "plugin-auth.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	fw.Write([]byte(`{"minimax-code-global":{"type":"oauth","access":"mmoat_fake","refresh":"mmort_fake","expires":1798413702279,"realUserID":"578078539524956167","name":"MiniMax000001"}}`))
-	part.Close()
-
-	req := httptest.NewRequest(http.MethodPost, "/api/import", body)
-	req.Header.Set("Content-Type", part.FormDataContentType())
-	rec := httptest.NewRecorder()
-	w.ServeHTTP(rec, req)
-	if rec.Code != http.StatusAccepted {
-		t.Fatalf("code = %d, body = %q", rec.Code, rec.Body.String())
-	}
-	var out struct {
-		ID string `json:"id"`
-	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
-		t.Fatal(err)
-	}
-	var run store.ImportRun
-	for i := 0; i < 100; i++ {
-		run, err = s.GetImportRun(context.Background(), out.ID)
-		if err == nil && !run.FinishedAt.IsZero() {
-			break
+	e := aFakeEnv(t)
+	var got []portability.Record
+	e.makeRunner = func(interval time.Duration, keeper func(string) (string, error)) *provision.Runner {
+		return &provision.Runner{
+			Importer: &provision.Importer{
+				Import: func(ctx context.Context, rec portability.Record) (provision.Result, error) {
+					got = append(got, rec)
+					return provision.Result{Email: rec.Email, OK: true,
+						AccountID: "acc_1", Stage: provision.StageToken}, nil
+				},
+			},
+			Interval: interval,
+			Sleep:    func(context.Context, time.Duration) error { return nil },
 		}
-		time.Sleep(10 * time.Millisecond)
 	}
-	if run.Total != 1 || run.OK != 1 {
-		t.Fatalf("run = %+v", run)
+	dir := t.TempDir()
+	path := filepath.Join(dir, "plugin-auth.json")
+	body := `{"minimax-code-global":{"type":"oauth","access":"mmoat_fake","refresh":"mmort_fake",
+		"expires":1798413702279,"realUserID":"578078539524956167","name":"MiniMax000001"}}`
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out := &bytes.Buffer{}
+	if err := runImport(context.Background(), e, out, path, 0, true); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("got %d records: %+v", len(got), got)
+	}
+	if got[0].Access != "mmoat_fake" || got[0].Subject != "578078539524956167" {
+		t.Fatalf("record = %+v", got[0])
+	}
+	if !strings.Contains(out.String(), "令牌") {
+		t.Fatalf("out = %q", out.String())
 	}
 }
 
@@ -880,6 +928,7 @@ func TestTheImportSaysTheProviderIsNotThere(t *testing.T) {
 		t.Fatalf("body = %q", rec.Body.String())
 	}
 }
+
 ```
 
 - [ ] **Step 2: 跑测试，看着它失败**
