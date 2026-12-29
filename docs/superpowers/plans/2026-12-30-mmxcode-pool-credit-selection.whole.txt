@@ -1,0 +1,5 @@
+# 这个计划没有从头写的文件：它只改了已有的那几个。
+#
+# 卡（internal/card/card.go）、候选（internal/store/pool.go）、池
+# （internal/pool/pool.go）、模型名单（internal/gateway/models.go）都是改，
+# 不是新写 —— 计划里带着的是改了的那部分。
