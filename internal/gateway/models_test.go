@@ -44,6 +44,15 @@ const m3Answer = `{"providers":[{"providerId":"minimax","config":{` +
 	`"effort_options":["none","high"]}},` +
 	`"model_order":["MiniMax-M3"]}}]}`
 
+// m27Answer is the site's model config when it lists M2.7 too.
+const m27Answer = `{"providers":[{"providerId":"minimax","config":{` +
+	`"models":{"MiniMax-M3.1-Flash":{"name":"M3.1-Flash","limit":{"context":512000,"output":128000},` +
+	`"modalities":{"input":["text","image","video"]},"thinking_config":{"mode":"forced_on"},` +
+	`"effort_options":["default","low","medium","high","xhigh","max"]},` +
+	`"MiniMax-M2.7":{"name":"M2.7","limit":{"context":200000,"output":128000},` +
+	`"modalities":{"input":["text"]},"thinking_config":{"mode":"on"}}},` +
+	`"model_order":["MiniMax-M3.1-Flash","MiniMax-M2.7"]}}]}`
+
 // TestTheRealLimitsAreServedNotTheAdvertisedOnes says the gateway
 // serves the limits the endpoint really allows.
 //
@@ -69,8 +78,10 @@ func TestTheRealLimitsAreServedNotTheAdvertisedOnes(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
 		t.Fatalf("the answer is not JSON: %v (%s)", err, w.Body.String())
 	}
-	if len(body.Data) != 1 {
-		t.Fatalf("the list is not what the site answered: %s", w.Body.String())
+	// 名单里还有网关补上的那些（站点不说了、但还答得的）：站点说的那个
+	// 摆在最前面，限额要看的是它。
+	if len(body.Data) == 0 {
+		t.Fatalf("the list is empty: %s", w.Body.String())
 	}
 	m := body.Data[0]
 	if m.ID != "MiniMax-M3" {
@@ -86,6 +97,9 @@ func TestTheRealLimitsAreServedNotTheAdvertisedOnes(t *testing.T) {
 // 网关原来给的是它自己知道的那一份 —— 那是照着参考实现抄下来的，抄的
 // 时候站点上的模型还叫 MiniMax-M3.1-Flash-Preview。站点后来改了名，
 // 抄的那一份就旧了：客户端照着它挑模型，挑不到现在这个。
+//
+// 站点说的那份排在最前面：它改了就跟着改。后面那些是网关补上的（站点
+// 不说了、但还答得的那些）。
 func TestTheModelListIsTheSitesOwn(t *testing.T) {
 	h := newHarness(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != site.ModelsPath {
@@ -101,8 +115,64 @@ func TestTheModelListIsTheSitesOwn(t *testing.T) {
 		t.Fatalf("code = %d, body = %s", w.Code, w.Body.String())
 	}
 	ids := modelIDs(t, w.Body.String())
-	if len(ids) != 1 || ids[0] != "MiniMax-M3.1-Flash" {
-		t.Fatalf("ids = %v, want the site's own one", ids)
+	if len(ids) == 0 || ids[0] != "MiniMax-M3.1-Flash" {
+		t.Fatalf("ids = %v, want the site's own one first", ids)
+	}
+}
+
+// TestTheModelsTheSiteDoesNotListAreServed says the gateway serves the
+// models the site answers with but does not list.
+//
+// 站点的名单上现在没有 M2.7 了（它只摆 M4、DeepSeek-Flash、M3.1-Flash），
+// 可是 M2.7 还答得了。客户端照着名单挑模型，就挑不到它 —— 网关得把它
+// 补上。
+func TestTheModelsTheSiteDoesNotListAreServed(t *testing.T) {
+	h := newHarness(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(oneModelAnswer))
+	})
+	req := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
+	w := httptest.NewRecorder()
+	h.gw.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("code = %d, body = %s", w.Code, w.Body.String())
+	}
+	ids := modelIDs(t, w.Body.String())
+	for _, want := range []string{"MiniMax-M2.7", "MiniMax-M2.7-highspeed"} {
+		found := false
+		for _, id := range ids {
+			if id == want {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("the list %v has no %s: the site answers with it", ids, want)
+		}
+	}
+}
+
+// TestAModelTheSiteListsIsNotAddedTwice says the extras do not double up.
+//
+// 站点哪一天又把 M2.7 摆上去了，网关就不该摆两份：客户端的模型选择器
+// 里同一个模型出现两次，是要挑花眼的。
+func TestAModelTheSiteListsIsNotAddedTwice(t *testing.T) {
+	h := newHarness(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(m27Answer))
+	})
+	req := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
+	w := httptest.NewRecorder()
+	h.gw.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("code = %d, body = %s", w.Code, w.Body.String())
+	}
+	ids := modelIDs(t, w.Body.String())
+	n := 0
+	for _, id := range ids {
+		if id == "MiniMax-M2.7" {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Errorf("the list %v has M2.7 %d times, want once", ids, n)
 	}
 }
 

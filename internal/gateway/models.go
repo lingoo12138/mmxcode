@@ -48,6 +48,55 @@ func (s *Server) liveModels(ctx context.Context) ([]site.Model, error) {
 	return site.ApplyVerifiedLimits(ms), nil
 }
 
+// extraModels are the models the site answers with but does not list.
+//
+// 站点的名单上现在没有 M2.7 了（它只摆 M4、DeepSeek-Flash、M3.1-Flash），
+// 可是 M2.7 还答得了 —— 客户端照着名单挑，就挑不到它。
+//
+// 所以网关在站点那份之外补上这些：站点说的那份是真的（它改了就跟着改），
+// 补上的这些是「站点不说了、但还答得」的。
+//
+// 内置的那份名单（site.FallbackModels）里也有它们：站点读不到的时候，
+// 摆的也是这一份。
+var extraModels = []site.Model{
+	{
+		ID: "MiniMax-M2.7", Name: "M2.7",
+		Context: 200000, Output: 128000,
+		Inputs:   []string{"text"},
+		Thinking: site.ThinkingOn,
+	},
+	{
+		ID: "MiniMax-M2.7-highspeed", Name: "M2.7-highspeed",
+		Context: 200000, Output: 128000,
+		Inputs:   []string{"text"},
+		Thinking: site.ThinkingOn,
+	},
+}
+
+// withExtraModels gives the site's list with the extra models added.
+//
+// 站点已经摆着的那些不动：那是站点说的，它改了就跟着改。补上去的是站
+// 点不说的那些（它还答得，只是名单上没了）。站点哪一天又把 M2.7 摆上去
+// 了，就不补第二份 —— 客户端的模型选择器里同一个模型出现两次，是要挑花
+// 眼的。
+func withExtraModels(ms []site.Model) []site.Model {
+	out := append([]site.Model(nil), ms...)
+	for _, e := range extraModels {
+		listed := false
+		for _, m := range out {
+			if m.ID == e.ID {
+				listed = true
+				break
+			}
+		}
+		if listed {
+			continue
+		}
+		out = append(out, e)
+	}
+	return out
+}
+
 // modelsFor gives the models the site has.
 //
 // 站点的那份读到了就留着，读不到就摆内置的那份：内置的那份是站点已
@@ -69,15 +118,15 @@ func (s *Server) modelsFor(ctx context.Context) []site.Model {
 	ms, err := s.liveModels(ctx)
 	if err != nil {
 		log.Printf("models: the site's list could not be read: %v", err)
-		s.models = site.FallbackModels()
+		s.models = withExtraModels(site.FallbackModels())
 		s.modelsLive = false
 		s.modelsAt = time.Now()
 		return s.models
 	}
-	s.models = ms
+	s.models = withExtraModels(ms)
 	s.modelsLive = true
 	s.modelsAt = time.Now()
-	return ms
+	return s.models
 }
 
 // modelEntry gives one model as the API tells it.
