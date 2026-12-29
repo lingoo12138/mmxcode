@@ -318,3 +318,42 @@ func TestTheNamesAreCopies(t *testing.T) {
 		t.Fatalf("status = %q, want %q", again[1].Status, store.StatusActive)
 	}
 }
+
+// TestAnAccountWithoutCreditsDoesNotGoIntoThePool says the pool does not
+// take an account that reads as spent.
+//
+// 池里装的是能答的号。最后那次读数说它一点额度都没有了，它进池，每一
+// 次轮到它就是一次失败 —— 它占着一个位置（池有上界），却答不了请求。
+//
+// 这是最后一道关：候选那边已经按额度挑过了（store.PoolCandidates），读
+// 额度那一趟也把读到「用完了」的号挡住了，可是填池那一趟是不问站点就
+// 装的（规格 §6.1），装的依据只有库里那份读数。
+func TestAnAccountWithoutCreditsDoesNotGoIntoThePool(t *testing.T) {
+	p := New(10)
+	if p.Admit(Entry{Account: anAccount("empty"), Remaining: 0, Known: true}) {
+		t.Fatal("an account that reads as spent went into the pool")
+	}
+	if p.Len() != 0 {
+		t.Fatalf("len = %d, want 0", p.Len())
+	}
+}
+
+// TestAnAccountThatWasNeverReadGoesIntoThePool says an account whose
+// credits are unknown is taken.
+//
+// 不知道是多少，不等于没有：没读过的号正是要进池的那些（填池那一趟
+// 才去读它）。把它挡住，池永远填不满。
+func TestAnAccountThatWasNeverReadGoesIntoThePool(t *testing.T) {
+	p := New(10)
+	if !p.Admit(Entry{Account: anAccount("unknown")}) {
+		t.Fatal("an account that was never read did not go into the pool")
+	}
+}
+
+// TestAnAccountWithCreditsGoesIntoThePool says the usual case still works.
+func TestAnAccountWithCreditsGoesIntoThePool(t *testing.T) {
+	p := New(10)
+	if !p.Admit(Entry{Account: anAccount("has"), Remaining: 400, Known: true}) {
+		t.Fatal("an account with credits did not go into the pool")
+	}
+}

@@ -129,10 +129,16 @@ func (p *Pool) Full() bool {
 // Admit puts an account into the pool.
 //
 // It says whether the account went in. It does not go in when the pool
-// is full, or when it is already in.
+// is full, or when it is already in, or when it reads as spent.
 //
 // 一个已经在池里的号不会被换掉：池里的号带着它读到的积分，换掉它就是把
 // 刚读到的数扔了。
+//
+// 读出来是空的号不进池：池里装的是能答的号，而池有上界 —— 一个答不了
+// 的号占着位置，池就少了它那么多并发（12-30 规格 §2.3）。
+//
+// 「读出来是空的」说的是读到了数、那个数是零。不知道是多少不算：那是没
+// 读过的号，填池那一趟正要读它（12-30 规格 §2.3）。
 func (p *Pool) Admit(e Entry) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -140,6 +146,9 @@ func (p *Pool) Admit(e Entry) bool {
 		return false
 	}
 	if _, ok := p.byID[e.Account.ID]; ok {
+		return false
+	}
+	if e.Known && e.Remaining <= 0 {
 		return false
 	}
 	entry := e
