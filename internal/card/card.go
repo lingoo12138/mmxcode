@@ -173,6 +173,11 @@ func Of(snaps []store.UsageSnapshot, accounts []store.Account, spent []store.Exh
 			order = append(order, s.AccountID)
 		}
 		mark := marks[s.AccountID]
+		if s.HasAmounts && s.Remaining <= 0 {
+			// 读出来是零就是没有了：网关不会把它给客户端，卡上就不能还
+			// 摆着它的数（它是「用完了」的那一条路，标记是另一条）。
+			mark.out = true
+		}
 		if w, ok := creditWindow(s, mark); ok {
 			p.credit = &w
 			p.used = bigger(p.used, shareOf(w))
@@ -211,8 +216,15 @@ func Of(snaps []store.UsageSnapshot, accounts []store.Account, spent []store.Exh
 	// 一个账号的时候，它自己的窗口就是全池的窗口；账号多了，全池的积
 	// 分单独摆一行，账号各自的窗口另摆。
 	several := len(accounts) > 1
-	if several && c.readable && granted > 0 {
+	switch {
+	case several && c.readable && granted > 0:
 		c.Windows = append(c.Windows, poolWindow(granted, used, expires))
+	case several && c.readable:
+		// 全池的积分都没了（每个号读出来都是零）：卡上得说「用完」，份
+		// 额是 100 —— magpie 拿这个数把我们排到最后去，它就该这样：网
+		// 关现在答不了请求。不说的话，magpie 以为我们还有额度，一个
+		// 请求打过来扑个空。
+		c.Windows = append(c.Windows, usedUpWindow())
 	}
 
 	// 有话说的账号：用过积分的、用完的。
@@ -249,16 +261,23 @@ func Of(snaps []store.UsageSnapshot, accounts []store.Account, spent []store.Exh
 
 	for _, p := range notable {
 		prefix := ""
+		aside := false
 		if several {
 			prefix = p.name + " · "
+			// 账号的那些行摆在旁边：magpie 算份额的时候跳过它们，路由
+			// 就不会因为一个号用完了把我们整个排到最后去（12-30 规格 §2.1）。
+			// 数还摆着 —— 人要看得见哪个号用完了。
+			aside = true
 		}
 		if p.credit != nil {
 			w := *p.credit
 			w.Name = prefix + "Credits"
+			w.Aside = w.Aside || aside
 			c.Windows = append(c.Windows, w)
 		}
 		for _, w := range p.plans {
 			w.Name = prefix + w.Name
+			w.Aside = w.Aside || aside
 			c.Windows = append(c.Windows, w)
 		}
 	}
@@ -335,6 +354,27 @@ func poolWindow(granted, used float64, expires *time.Time) Window {
 		Unit:    "credits",
 		// 积分什么时候过期：账号里最早的那个。
 		RunsOutAt: expires,
+	}
+}
+
+// usedUpWindow gives the whole pool's credits as a window that says they
+// are gone.
+//
+// 全池的积分都没了：说「用完」，份额是 100。magpie 拿这个数把我们排在
+// 最后去 —— 这正是它该做的：网关现在答不了请求，一个请求打过来只会扑
+// 个空。
+//
+// 份额是 100 而不是 0：0 是「还剩 100%」。卡上不能拿 0 冒充「没有了」。
+func usedUpWindow() Window {
+	used := 100.0
+	zero := 0.0
+	return Window{
+		Name:    "Credits",
+		Used:    &used,
+		Display: "用完",
+		Amount:  &zero,
+		Limit:   &zero,
+		Unit:    "credits",
 	}
 }
 

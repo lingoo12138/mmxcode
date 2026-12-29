@@ -765,3 +765,175 @@ func TestTheGroupThatIsNotSpentKeepsItsNumbers(t *testing.T) {
 		t.Errorf("the video window says it is used up: only the general group is")
 	}
 }
+
+// magpieShare gives the share magpie counts for the provider.
+//
+// magpie 的路由拿的是所有窗口里最大的那个 used（provider.Allowance.For），
+// aside 的和 text 的不算（allowanceOf）。所以卡上摆着的每一行都能改路由：
+// 一个「用完了」的账号窗口就是整个网关「用完了」。
+func magpieShare(c Card) float64 {
+	share := 0.0
+	for _, w := range c.Windows {
+		if w.Aside || w.Used == nil {
+			continue
+		}
+		if *w.Used > share {
+			share = *w.Used
+		}
+	}
+	return share
+}
+
+// TestOneAccountOutIsNotTheGatewayOut says the card does not let one
+// account's account make the gateway look used up.
+//
+// magpie 拿所有窗口里最大的那个 used 当这个 provider 的份额（Allowance.For）。
+// 卡上摆着十个「用完了」的账号窗口，magpie 读到的就是 100% —— 整个网关
+// 在它眼里都用完了，路由就把我们排在最后，一次也不来。
+//
+// 账号的账是账号的账：网关的份额是全池那一行。账号的那些行标成 aside
+// （在旁边，不算进份额），数还摆着 —— 人还是看得见哪个号用完了。
+func TestOneAccountOutIsNotTheGatewayOut(t *testing.T) {
+	now := time.Now()
+	c := Of(
+		[]store.UsageSnapshot{
+			{AccountID: "acc_01", HasAmounts: true, Granted: 500, Consumed: 500, Remaining: 0, CreatedAt: now},
+			{AccountID: "acc_02", HasAmounts: true, Granted: 500, Consumed: 10, Remaining: 490, CreatedAt: now},
+		},
+		[]store.Account{
+			{ID: "acc_01", Name: "用完的号"},
+			{ID: "acc_02", Name: "还有的号"},
+		},
+		nil,
+	)
+	if got := magpieShare(c); got >= 90 {
+		t.Errorf("the provider reads as %v%% used, want under 90%%: one account out is not the gateway out", got)
+	}
+}
+
+// TestTheAccountsWindowsAreAside says the per-account windows are set
+// aside.
+//
+// 在旁边的窗口（aside）不参与路由：magpie 算份额的时候跳过它们，但卡上
+// 还是画出来 —— 人要看得见哪个号用完了。
+func TestTheAccountsWindowsAreAside(t *testing.T) {
+	now := time.Now()
+	c := Of(
+		[]store.UsageSnapshot{
+			{AccountID: "acc_01", HasAmounts: true, Granted: 500, Consumed: 500, Remaining: 0, CreatedAt: now},
+			{AccountID: "acc_02", HasAmounts: true, Granted: 500, Consumed: 10, Remaining: 490, CreatedAt: now},
+		},
+		[]store.Account{
+			{ID: "acc_01", Name: "用完的号"},
+			{ID: "acc_02", Name: "还有的号"},
+		},
+		nil,
+	)
+	aside, plain := 0, 0
+	for _, w := range c.Windows {
+		if strings.Contains(w.Name, " · ") {
+			if w.Aside {
+				aside++
+			} else {
+				plain++
+			}
+		}
+	}
+	if plain != 0 {
+		t.Errorf("%d account windows are not set aside, want none", plain)
+	}
+	if aside == 0 {
+		t.Error("no account window is set aside: the numbers are gone from the card")
+	}
+}
+
+// TestOneAccountIsTheProvidersOwnAllowance says a gateway with one
+// account speaks with that account's own numbers.
+//
+// 只有一个号的时候，那个号的窗口就是全池的窗口：它是网关仅有的额度，路由
+// 就该按它算。
+func TestOneAccountIsTheProvidersOwnAllowance(t *testing.T) {
+	c := Of(
+		[]store.UsageSnapshot{{
+			AccountID: "acc_01", HasAmounts: true,
+			Granted: 500, Consumed: 250, Remaining: 250,
+		}},
+		[]store.Account{{ID: "acc_01", Name: "主号"}},
+		nil,
+	)
+	w, ok := windowOf(c, "Credits")
+	if !ok {
+		t.Fatal("the card has no Credits window")
+	}
+	if w.Aside {
+		t.Error("the only account's window is set aside: nothing is left for the routing")
+	}
+	if w.Used == nil || *w.Used != 50 {
+		t.Errorf("used = %v, want 50", w.Used)
+	}
+}
+
+// TestAnAccountThatHasNoCreditsIsNotCounted says an account whose last
+// reading says nothing is left is out, whether it is marked or not.
+//
+// 读出来是零就是没有了：网关不会把它给客户端，卡上就不能还摆着它的数。
+// 标记只是另一条路（上游拒了它），读数是同一条路的第一条。
+func TestAnAccountThatHasNoCreditsIsNotCounted(t *testing.T) {
+	now := time.Now()
+	c := Of(
+		[]store.UsageSnapshot{
+			{AccountID: "acc_01", HasAmounts: true, Granted: 500, Consumed: 500, Remaining: 0, CreatedAt: now},
+			{AccountID: "acc_02", HasAmounts: true, Granted: 500, Consumed: 10, Remaining: 490, CreatedAt: now},
+		},
+		[]store.Account{
+			{ID: "acc_01", Name: "用完的号"},
+			{ID: "acc_02", Name: "还有的号"},
+		},
+		nil,
+	)
+	if c.Balance != "490 credits" {
+		t.Errorf("balance = %q, want %q: the account that has no credits is not counted",
+			c.Balance, "490 credits")
+	}
+	w, ok := windowOf(c, "用完的号 · Credits")
+	if !ok {
+		t.Fatalf("the card has no window for the account that has no credits")
+	}
+	if w.Display != "用完" {
+		t.Errorf("the window says %q, want %q", w.Display, "用完")
+	}
+}
+
+// TestThePoolSaysItIsUsedUpWhenEveryAccountIs says the pool says so when
+// no account has credits left.
+//
+// 全池的积分都没了：卡上得说「用完」，份额是 100 —— magpie 拿这个数把
+// 我们排到最后去（它就该这样：网关现在答不了请求）。不说的话，magpie
+// 以为我们还有额度，一个请求打过来扑个空。
+func TestThePoolSaysItIsUsedUpWhenEveryAccountIs(t *testing.T) {
+	now := time.Now()
+	c := Of(
+		[]store.UsageSnapshot{
+			{AccountID: "acc_01", HasAmounts: true, Granted: 500, Consumed: 500, Remaining: 0, CreatedAt: now},
+			{AccountID: "acc_02", HasAmounts: true, Granted: 500, Consumed: 500, Remaining: 0, CreatedAt: now},
+		},
+		[]store.Account{
+			{ID: "acc_01", Name: "用完的号"},
+			{ID: "acc_02", Name: "另一个用完的号"},
+		},
+		nil,
+	)
+	w, ok := windowOf(c, "Credits")
+	if !ok {
+		t.Fatal("the card has no Credits window")
+	}
+	if w.Display != "用完" {
+		t.Errorf("the pool window says %q, want %q", w.Display, "用完")
+	}
+	if w.Used == nil || *w.Used != 100 {
+		t.Errorf("used = %v, want 100: the pool has no credits left", w.Used)
+	}
+	if c.Balance != "0 credits" {
+		t.Errorf("balance = %q, want %q", c.Balance, "0 credits")
+	}
+}
