@@ -38,6 +38,12 @@ type Candidate struct {
 	LastReadAt time.Time
 }
 
+// checkinCreditWindow is how long a check-in's credits still count.
+//
+// 签到给的积分七天有效（规格 §5.3，usage/round.go 的 checkinWindow 是同
+// 一个数）。过了七天它就不是「这个号还有额度」的凭据了。
+const checkinCreditWindow = 7 * 24 * time.Hour
+
 // PoolCandidates gives the accounts that could be admitted to the pool.
 //
 // 谁先进池（排队的规矩）：
@@ -55,7 +61,11 @@ type Candidate struct {
 //
 // 排除掉的：exclude 里有的（已经在池里）、状态不是 active 的、现在被
 // 标记用完的（标记的时刻还在将来的才算；过去的标记已经回来了，那个号
-// 可以再进池）。
+// 可以再进池）、**读出来是零的**（最后那份读数说它没有额度了）。
+//
+// 最后那条是关键：池里装的是能答的号。一个读出来是零的号进池，每一次
+// 轮到它就是一次失败（12-30 规格 §2.2）。签到给的积分比那份读数新的话，它还
+// 算数 —— 签到之后那个号又有额度了，只是读数还旧着。
 //
 // since 是「多久以前算活跃」：只有这段时间里被碰过的会话，它绑着的号
 // 才排在最前。
@@ -66,10 +76,20 @@ func (s *Store) PoolCandidates(ctx context.Context, limit int, exclude map[strin
 	if limit <= 0 {
 		return nil, nil
 	}
+	// 签到的积分：比读数新、还在七天之内、而且给的是正数。
+	//
+	// 比读数新这一条是硬的：读数是签到之前读的话，它已经算进去了，再加
+	// 一遍就是说那个号有两份积分。
+	creditSince := ms(s.now().Add(-checkinCreditWindow))
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT a.id, a.name, a.user_id, a.email, a.status, a.proxy_url, a.proxy_group,
 			a.last_error, a.created_at, a.updated_at,
-			u.remaining, u.created_at
+			u.remaining, u.created_at,
+			(SELECT SUM(c.credit) FROM checkins c
+			  WHERE c.account_id = a.id AND c.credit > 0
+			    AND u.created_at IS NOT NULL
+			    AND c.created_at > u.created_at
+			    AND c.created_at >= ?) AS checkin_credit
 		FROM accounts a
 		LEFT JOIN usage_snapshots u ON u.id = (
 			SELECT u2.id FROM usage_snapshots u2 WHERE u2.account_id = a.id
@@ -78,6 +98,12 @@ func (s *Store) PoolCandidates(ctx context.Context, limit int, exclude map[strin
 		  AND NOT EXISTS (
 			SELECT 1 FROM exhausted_windows e
 			WHERE e.account_id = a.id AND e.until > ?)
+		  AND (u.remaining IS NULL OR u.remaining > 0 OR EXISTS (
+			SELECT 1 FROM checkins c2
+			WHERE c2.account_id = a.id AND c2.credit > 0
+			  AND u.created_at IS NOT NULL
+			  AND c2.created_at > u.created_at
+			  AND c2.created_at >= ?))
 		ORDER BY
 			(EXISTS (SELECT 1 FROM sessions s
 				WHERE s.account_id = a.id AND s.updated_at >= ?)) DESC,
@@ -87,7 +113,7 @@ func (s *Store) PoolCandidates(ctx context.Context, limit int, exclude map[strin
 			u.created_at ASC,
 			a.created_at DESC,
 			a.id
-		LIMIT ?`, StatusActive, ms(s.now()), ms(since), s.Today(), limit+len(exclude))
+		LIMIT ?`, creditSince, StatusActive, ms(s.now()), creditSince, ms(since), s.Today(), limit+len(exclude))
 	if err != nil {
 		return nil, fmt.Errorf("pool candidates: %w", err)
 	}
@@ -98,8 +124,9 @@ func (s *Store) PoolCandidates(ctx context.Context, limit int, exclude map[strin
 			c         Candidate
 			remaining sql.NullFloat64
 			readAt    sql.NullInt64
+			credit    sql.NullFloat64
 		)
-		a, err := scanAccount(rows, &remaining, &readAt)
+		a, err := scanAccount(rows, &remaining, &readAt, &credit)
 		if err != nil {
 			return nil, fmt.Errorf("pool candidates: %w", err)
 		}
@@ -107,6 +134,13 @@ func (s *Store) PoolCandidates(ctx context.Context, limit int, exclude map[strin
 		c.Remaining = remaining.Float64
 		c.Known = remaining.Valid
 		c.LastReadAt = fromMS(readAt.Int64)
+		if credit.Valid && credit.Float64 > 0 && c.Known {
+			// 签到给的积分比读数新：它加在读数的那一份上（读数是签到之
+			// 前读的话，那一份还没有它）。池里那一份是进池那一刻的数 ——
+			// 签到给的积分要算进去，不然这个号排在有数的号后面，一天下来
+			// 没人碰它，积分就过期了（规格 §5.3）。
+			c.Remaining += credit.Float64
+		}
 		if exclude[c.Account.ID] {
 			continue
 		}

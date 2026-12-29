@@ -434,3 +434,105 @@ func TestTheAccountsThatCheckedInComeFirst(t *testing.T) {
 		}
 	}
 }
+
+// saveCheckin puts a check-in of an account in the store.
+//
+// 签到给的积分是七天有效的：签到之后那个号又有了额度，读数还是签到之前
+// 的话，候选不能按那个旧读数说它没有积分（规格 §5.3）。
+func saveCheckin(t *testing.T, s *Store, accountID string, credit float64, at time.Time) {
+	t.Helper()
+	err := s.SaveCheckin(context.Background(), Checkin{
+		AccountID: accountID,
+		Day:       DayKey(at),
+		Outcome:   "claimed",
+		Credit:    credit,
+		CreatedAt: at,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestAnAccountThatHasNoCreditsIsNotACandidate says an account whose
+// last reading says nothing is left is not a candidate.
+//
+// 池子装的是能答的号。一个读出来是零的号送进池子，池里就多一个答不了
+// 的号：每一次轮到它就是一次失败。标记过了的号已经被排掉了（标记到期
+// 之后它又回来了，但积分还是没有）。
+func TestAnAccountThatHasNoCreditsIsNotACandidate(t *testing.T) {
+	s := openTest(t)
+	now := time.Now()
+	makeAccount(t, s, "empty")
+	makeAccount(t, s, "has")
+	saveReading(t, s, "empty", 0, now.Add(-time.Hour))
+	saveReading(t, s, "has", 400, now.Add(-time.Hour))
+
+	ids := candidateIDs(t, s, 10, nil, now.Add(-time.Hour))
+	if len(ids) != 1 || ids[0] != "has" {
+		t.Fatalf("candidates = %v, want [has]: the account that has no credits does not go in", ids)
+	}
+}
+
+// TestAnAccountThatCheckedInAfterItsReadingIsACandidate says the credits
+// a check-in gave after the reading count.
+//
+// 签到给了积分，读数还是签到之前的：那个号有额度，只是读数还旧着。按旧
+// 读数把它排掉，签到给的七天积分就白瞎了（规格 §5.3）。
+func TestAnAccountThatCheckedInAfterItsReadingIsACandidate(t *testing.T) {
+	s := openTest(t)
+	now := time.Now()
+	makeAccount(t, s, "rescued")
+	saveReading(t, s, "rescued", 0, now.Add(-2*time.Hour))
+	saveCheckin(t, s, "rescued", 500, now.Add(-time.Hour))
+
+	ids := candidateIDs(t, s, 10, nil, now.Add(-time.Hour))
+	if len(ids) != 1 || ids[0] != "rescued" {
+		t.Fatalf("candidates = %v, want [rescued]: the check-in gave it credits", ids)
+	}
+}
+
+// TestTheCandidateCarriesTheCreditsTheCheckinGave says the candidate says
+// how many credits it has.
+//
+// 池里那一份是进池那一刻的数：签到给的积分要算进去，不然这个号排在有数
+// 的号后面，一天下来没人碰它，积分就过期了（规格 §5.3）。
+func TestTheCandidateCarriesTheCreditsTheCheckinGave(t *testing.T) {
+	s := openTest(t)
+	now := time.Now()
+	makeAccount(t, s, "rescued")
+	saveReading(t, s, "rescued", 0, now.Add(-2*time.Hour))
+	saveCheckin(t, s, "rescued", 500, now.Add(-time.Hour))
+
+	cands, err := s.PoolCandidates(context.Background(), 10, nil, now.Add(-time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cands) != 1 {
+		t.Fatalf("candidates = %d, want 1", len(cands))
+	}
+	c := cands[0]
+	if !c.Known {
+		t.Error("the candidate's credits are unknown: the check-in gave it 500")
+	}
+	if c.Remaining != 500 {
+		t.Errorf("remaining = %v, want 500", c.Remaining)
+	}
+}
+
+// TestACheckinOlderThanTheReadingDoesNotCount says a check-in that the
+// reading already includes does not count twice.
+//
+// 读数是签到之后读的：签到给的积分已经在读数里了，再加一遍就是说它有
+// 两份。
+func TestACheckinOlderThanTheReadingDoesNotCount(t *testing.T) {
+	s := openTest(t)
+	now := time.Now()
+	makeAccount(t, s, "old")
+	saveReading(t, s, "old", 0, now.Add(-2*time.Hour))
+	saveCheckin(t, s, "old", 500, now.Add(-3*time.Hour))
+
+	ids := candidateIDs(t, s, 10, nil, now.Add(-time.Hour))
+	if len(ids) != 0 {
+		t.Fatalf("candidates = %v, want none: the check-in is already in the reading", ids)
+	}
+}
