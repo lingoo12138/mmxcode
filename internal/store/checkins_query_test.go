@@ -241,3 +241,72 @@ func TestTheNumberOfAccountsCheckedInOnADay(t *testing.T) {
 		t.Fatalf("the accounts checked in on %s = %d, want 2", day, n)
 	}
 }
+
+// TestTheDayCheckinStreaksCountEveryAccountThatSignedIn says which
+// accounts were checked in on a day, and how many days in a row each one
+// has.
+//
+// 账号表上「今日签到」那一格要的是这个：一个号一天签一次，可补签会再写
+// 一行，所以同一个号那天可能有好几行。只要有一行说签上了，这个号那天就
+// 是签上了 —— 跟 CountDayCheckins 数的是同一件事，两个数不能各说各的。
+// 连着几天取最新的那一行：补签之后连签的天数可能变。
+func TestTheDayCheckinStreaksCountEveryAccountThatSignedIn(t *testing.T) {
+	ctx := context.Background()
+	s := openTest(t)
+	for _, id := range []string{"late", "twice", "failed", "otherday"} {
+		makeAccount(t, s, id)
+	}
+	day := "2026-11-18"
+	// 头一趟没签上，补签那一趟签上了：签上了。
+	if err := s.SaveCheckin(ctx, Checkin{
+		AccountID: "late", Day: day, Outcome: "ineligible", CreatedAt: time.Now(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveCheckin(ctx, Checkin{
+		AccountID: "late", Day: day, Outcome: "claimed", Credit: 25, Streak: 3,
+		CreatedAt: time.Now(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// 签上之后又点了一次：连着的天数是后一行的。
+	if err := s.SaveCheckin(ctx, Checkin{
+		AccountID: "twice", Day: day, Outcome: "claimed", Credit: 25, Streak: 1,
+		CreatedAt: time.Now(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveCheckin(ctx, Checkin{
+		AccountID: "twice", Day: day, Outcome: "done", Streak: 2,
+		CreatedAt: time.Now(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// 一行都没签上的号不在里面。
+	if err := s.SaveCheckin(ctx, Checkin{
+		AccountID: "failed", Day: day, Outcome: "failed", CreatedAt: time.Now(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// 别的日子签的不算这一天。
+	if err := s.SaveCheckin(ctx, Checkin{
+		AccountID: "otherday", Day: "2026-11-17", Outcome: "claimed", Credit: 25, Streak: 9,
+		CreatedAt: time.Now(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := s.DayCheckinStreaks(ctx, day)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]int{"late": 3, "twice": 2}
+	if len(got) != len(want) {
+		t.Fatalf("the day's check-ins = %+v, want %+v", got, want)
+	}
+	for id, streak := range want {
+		if got[id] != streak {
+			t.Fatalf("the streak of %s = %d, want %d (all: %+v)", id, got[id], streak, got)
+		}
+	}
+}

@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"time"
 )
@@ -144,6 +145,43 @@ func (s *Store) AccountsWithoutCheckin(ctx context.Context, day string) ([]Accou
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("the accounts without a check-in: %w", err)
+	}
+	return out, nil
+}
+
+// DayCheckinStreaks gives the accounts that were checked in on a day, with
+// how many days in a row each one has.
+//
+// 账号表上「今日签到」那一格要的是这个。一个号一天签一次，可补签会再写
+// 一行，所以同一个号那天可能有好几行：只要有一行说签上了（claimed 或
+// done），这个号那天就是签上了 —— 跟 CountDayCheckins 数的是同一件事，
+// 两个数不会各说各的。连着几天取最新的那一行：补签之后连签的天数可能变。
+//
+// 一趟问完：账号表要把一千多个号一次摆出来，一个号问一次就是一千多次
+// 对签到表的探测（见 AccountsWithoutCheckin 上面的那句话）。
+func (s *Store) DayCheckinStreaks(ctx context.Context, day string) (map[string]int, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT account_id, streak FROM checkins
+		WHERE day = ? AND outcome IN ('claimed', 'done')
+		ORDER BY id`, day)
+	if err != nil {
+		return nil, fmt.Errorf("the check-in streaks of %s: %w", day, err)
+	}
+	defer rows.Close()
+	out := map[string]int{}
+	for rows.Next() {
+		var (
+			id     string
+			streak sql.NullInt64
+		)
+		if err := rows.Scan(&id, &streak); err != nil {
+			return nil, fmt.Errorf("the check-in streaks of %s: %w", day, err)
+		}
+		// 按 id 从小到大走：后写的盖掉先写的。
+		out[id] = int(streak.Int64)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("the check-in streaks of %s: %w", day, err)
 	}
 	return out, nil
 }
