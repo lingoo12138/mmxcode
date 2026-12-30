@@ -25,3 +25,6 @@ config.yaml
 
 # 文档：镜像里用不着
 docs/
+
+# 前端的依赖：镜像里用 npm ci 现装（本地那份可能是别的系统的），不进上下文
+web/node_modules/

@@ -105,6 +105,19 @@ jobs:
           go-version: "1.26"
           cache: true
 
+      # 后台界面是 go:embed 进二进制的：先编前端，再编 Go。
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: 编前端
+        working-directory: web
+        run: |
+          npm ci
+          npm run build
+
       - name: 编
         env:
           GOOS: ${{ matrix.os }}

@@ -1,3 +1,15 @@
+# 前端：在 web/ 里把后台界面构建出来，产物进 web 旁边的 internal/webui/dist。
+FROM node:22-alpine AS web
+
+WORKDIR /src/web
+
+# 先只拷依赖清单，依赖没变这一层就不用重建
+COPY web/package.json web/package-lock.json ./
+RUN npm ci
+
+COPY web/ ./
+RUN npm run build && mv /src/internal/webui/dist /out-dist
+
 # 构建
 FROM golang:1.26-alpine AS builder
 
@@ -13,6 +25,10 @@ COPY go.mod go.sum ./
 RUN go mod download
 
 COPY . .
+
+# 后台界面用上面那一步新构建的：本地可能带着旧的 dist，先清掉再拷。
+RUN rm -rf internal/webui/dist
+COPY --from=web /out-dist ./internal/webui/dist
 
 # 静态编译，镜像里不需要 libc
 RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/mmxcode ./cmd/mmxcode
