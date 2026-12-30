@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark" data-accent="indigo">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <title>mmxcode</title>
+    <script>
+      // 主题得在第一帧之前定下来。等样式表加载完再换，人会看见一帧白闪。
+      // 所以这一小段放在 head 里，先读本地存的偏好。
+      (function () {
+        // 系统是深是浅先问出来：这一句不会失败，存不存得下偏好都跟着它。
+        var dark = !!(window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
+        var t = dark ? "dark" : "light";
+        var ok = { indigo: 1, cyan: 1, emerald: 1, violet: 1, amber: 1, rose: 1 };
+        try {
+          var m = localStorage.getItem("mmxcode-theme");
+          if (m === "light" || m === "dark") t = m;
+          var a = localStorage.getItem("mmxcode-accent");
+          if (a && ok[a]) document.documentElement.setAttribute("data-accent", a);
+        } catch (e) {
+          // 存不下就跟着系统走。
+        }
+        document.documentElement.setAttribute("data-theme", t);
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

@@ -77,12 +77,12 @@ func TestTheReloginPageCountsTheAccountsWithACookie(t *testing.T) {
 	if err := s.SetCookie(ctx, "acc_1", "cipher", now); err != nil {
 		t.Fatal(err)
 	}
-	data, err := w.reloginData(ctx)
+	data, err := w.reloginList(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if data["Can"] != 1 {
-		t.Fatalf("can = %v", data["Can"])
+	if data.Can != 1 {
+		t.Fatalf("can = %d", data.Can)
 	}
 }
 

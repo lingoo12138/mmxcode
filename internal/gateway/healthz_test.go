@@ -42,8 +42,8 @@ func TestTheHealthEndpointAnswersWhenThereAreKeys(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("status = %d, want %d", w.Code, http.StatusOK)
 	}
-	// 光看 200 不够：没有 key 的时候网关会把没认出来的人送到登录页，
-	// 那也是 200。要看的是它答的是不是「ok」。
+	// 光看 200 不够：没有会话的人打开页面拿到的也是 200（那是单页应用
+	// 的空壳）。要看的是它答的是不是「ok」。
 	if got := w.Body.String(); got != "ok\n" {
 		t.Fatalf("body = %q, want %q", got, "ok\n")
 	}

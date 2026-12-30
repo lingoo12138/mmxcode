@@ -7,7 +7,6 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
-	"html/template"
 	"net/http"
 	"strings"
 
@@ -170,11 +169,11 @@ func (s *Server) session(w http.ResponseWriter, r *http.Request) {
 // signIn takes the key and gives the cookie.
 //
 // The key comes from the form the browser posts, or from a JSON body a
-// script sends. The page that comes back never carries the key: it is a
-// secret, and the page might sit in a cache.
+// script sends. It never comes back: it is a secret, and a response
+// might sit in a cache.
 //
-// A script gets JSON and the cookie, not a page: a redirect would send
-// it to a page it cannot use. The browser gets the page.
+// A script gets JSON and the cookie, not a redirect: a redirect would
+// send it to a page it cannot use. A form gets the redirect.
 func (s *Server) signIn(w http.ResponseWriter, r *http.Request) {
 	keys := s.Cfg.Server.APIKeys
 	if len(keys) == 0 {
@@ -194,12 +193,10 @@ func (s *Server) signIn(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
 	}
-	// 错的 key：不发 cookie
-	if wantsJSON(r) {
-		writeError(w, protocolOf(r.URL.Path), http.StatusUnauthorized, "the key was refused")
-		return
-	}
-	s.signInPage(w, r, http.StatusUnauthorized, "the key was refused")
+	// 错的 key：不发 cookie。登录页现在是后台那个单页应用的一条路由
+	// （/signin）：它交的是 JSON，拿到的也是 JSON —— 页面上那张登录
+	// 卡片照着这句话说话。
+	writeError(w, protocolOf(r.URL.Path), http.StatusUnauthorized, "the key was refused")
 }
 
 // wantsJSON says the caller wants an answer in JSON rather than a page.
@@ -261,258 +258,6 @@ func submittedKey(r *http.Request) string {
 	}
 	return strings.TrimSpace(r.PostFormValue("key"))
 }
-
-// signInPage is the page the browser signs in on.
-//
-// It is a page and not a JSON answer: the browser asked for a page. The
-// key never comes back into it, and it is not to be cached: a key left in
-// a shared machine's cache is a key left behind.
-//
-// The status says whether the page is the one the browser was after (200)
-// or the answer to a key that was refused (401).
-func (s *Server) signInPage(w http.ResponseWriter, r *http.Request, status int, errMsg string) {
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(status)
-	signInTemplate.Execute(w, map[string]any{
-		"Error":   errMsg,
-		"HasKeys": len(s.Cfg.Server.APIKeys) > 0,
-	})
-}
-
-// signInTemplate is the page the browser signs in on.
-var signInTemplate = template.Must(template.New("signin").Parse(signInHTML))
-
-// signInHTML is the sign-in page.
-//
-// 表单里只有一个框：把 key 填进去。没有 key 的网关不需要登录，所以
-// 那时候页面只说一句。
-//
-// 这一页自己带样式：它在管理页之前就出现了，那会儿管理页的样式还
-// 没有被请来（也不该请）。
-const signInHTML = `<!DOCTYPE html>
-<html lang="zh-CN">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="light dark">
-<title>登录 · mmxcode</title>
-<style>
-/* 这一页自己带样式：它在管理页之前就出现了，那会儿管理页的样式还
-   没有被请来（也不该请）。可它的颜色跟管理页是同一套：那边换了，
-   这边也得跟着换，不然人从登录页进后台，像走了两个地方。 */
-:root {
-  color-scheme: light dark;
-  --bg: #f1f3f7;
-  --surface: #ffffff;
-  --line: #e5e8ee;
-  --line-strong: #d0d6df;
-  --line-control: #7f8794;
-  --text: #0f1522;
-  --text-2: #4c5666;
-  --text-3: #5f6a7a;
-  --accent: #1f5fd6;
-  --accent-hover: #1a4fb5;
-  --accent-ink: #ffffff;
-  --bad: #c62f38;
-  --bad-soft: #fdecec;
-  --shadow: 0 1px 2px rgba(16, 24, 40, .04), 0 8px 24px -12px rgba(16, 24, 40, .18);
-}
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #0a0e14;
-    --surface: #121821;
-    --line: #222c38;
-    --line-strong: #35414f;
-    --line-control: #687382;
-    --text: #e8edf4;
-    --text-2: #a5b0be;
-    --text-3: #8b97a7;
-    --accent: #5b93ff;
-    --accent-hover: #7ba6ff;
-    --accent-ink: #06101f;
-    --bad: #ff7b72;
-    --bad-soft: #2e1618;
-    --shadow: 0 8px 28px -12px rgba(0, 0, 0, .8);
-  }
-}
-/* 人自己挑的那个模式说了算：管理页那边也是这么记的。 */
-:root[data-theme="light"] {
-  --bg: #f1f3f7;
-  --surface: #ffffff;
-  --line: #e5e8ee;
-  --line-strong: #d0d6df;
-  --line-control: #7f8794;
-  --text: #0f1522;
-  --text-2: #4c5666;
-  --text-3: #5f6a7a;
-  --accent: #1f5fd6;
-  --accent-hover: #1a4fb5;
-  --accent-ink: #ffffff;
-  --bad: #c62f38;
-  --bad-soft: #fdecec;
-  --shadow: 0 1px 2px rgba(16, 24, 40, .04), 0 8px 24px -12px rgba(16, 24, 40, .18);
-}
-:root[data-theme="dark"] {
-  --bg: #0a0e14;
-  --surface: #121821;
-  --line: #222c38;
-  --line-strong: #35414f;
-  --line-control: #687382;
-  --text: #e8edf4;
-  --text-2: #a5b0be;
-  --text-3: #8b97a7;
-  --accent: #5b93ff;
-  --accent-hover: #7ba6ff;
-  --accent-ink: #06101f;
-  --bad: #ff7b72;
-  --bad-soft: #2e1618;
-  --shadow: 0 8px 28px -12px rgba(0, 0, 0, .8);
-}
-* { box-sizing: border-box; }
-body {
-  margin: 0;
-  min-height: 100dvh;
-  display: grid;
-  place-items: center;
-  padding: 24px;
-  background: var(--bg);
-  color: var(--text);
-  font: 14px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
-    "Microsoft YaHei", system-ui, sans-serif;
-}
-.box {
-  width: min(400px, 100%);
-  padding: 26px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--surface);
-  box-shadow: var(--shadow);
-}
-.brand { display: flex; align-items: center; gap: 9px; font-weight: 650; letter-spacing: -.02em; }
-.mark {
-  display: grid; place-items: center;
-  width: 28px; height: 28px; border-radius: 7px;
-  background: var(--accent); color: var(--accent-ink);
-  font-size: 12px; font-weight: 700;
-}
-h1 { margin: 18px 0 6px; font-size: 19px; letter-spacing: -.015em; }
-p { margin: 0 0 18px; color: var(--text-2); font-size: 13px; }
-label { display: block; margin-bottom: 6px; color: var(--text-2); font-size: 12px; font-weight: 600; }
-form { display: flex; flex-direction: column; gap: 8px; }
-input {
-  font: inherit; font-size: 13px; color: var(--text);
-  background: var(--surface);
-  border: 1px solid var(--line-control); border-radius: 6px; padding: 8px 10px;
-}
-/* 聚焦的那一圈得看得见：键盘按 Tab 的时候，那道实线告诉人焦点在哪儿。 */
-input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(47, 111, 235, .16); }
-input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-button {
-  font: inherit; font-size: 13px; font-weight: 600;
-  padding: 8px 14px; cursor: pointer;
-  border: 1px solid var(--accent); border-radius: 6px;
-  background: var(--accent); color: var(--accent-ink);
-}
-button:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
-:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.bad {
-  margin: 16px 0 0; padding: 9px 11px; border-radius: 4px;
-  background: var(--bad-soft); color: var(--bad); font-size: 13px;
-}
-/* 主题按钮：跟管理页上那个是同一件事，同一个记法。 */
-.theme {
-  position: fixed; top: 14px; right: 14px;
-  display: grid; place-items: center;
-  width: 34px; height: 34px; padding: 0;
-  border: 1px solid var(--line); border-radius: 6px;
-  background: var(--surface); color: var(--text-2); cursor: pointer;
-}
-.theme:hover { border-color: var(--line-strong); color: var(--text); }
-/* 雪碧里的图标是描边的：跟着文字颜色走。 */
-.theme svg {
-  width: 18px; height: 18px;
-  stroke: currentColor; fill: none;
-  stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;
-}
-</style>
-<script>
-// 主题得在第一帧之前定下来：不然深色的人会看见一帧白。
-(function () {
-  try {
-    var t = localStorage.getItem('mmxcode-theme');
-    if (t === 'light' || t === 'dark') {
-      document.documentElement.setAttribute('data-theme', t);
-    }
-  } catch (e) {
-    /* 存不下就跟着系统走 */
-  }
-})();
-</script>
-</head>
-<body>
-<button type="button" class="theme" id="theme-toggle" title="换个深浅" aria-label="换个深浅">
-  <svg class="ic" aria-hidden="true"><use id="theme-use" href="/static/icons.svg#sun-moon"/></svg>
-</button>
-<div class="box">
-  <div class="brand"><span class="mark">mx</span>mmxcode</div>
-  {{if .HasKeys}}
-  <h1>进管理页</h1>
-  <p>这个网关要一把 API key。填进去就能进管理页。</p>
-  <form method="post" action="/api/session">
-  <label for="key">API key</label>
-  <input id="key" type="password" name="key" placeholder="sk-..." autocomplete="current-password" autofocus>
-  <button type="submit">进入</button>
-  </form>
-  {{if .Error}}<p class="bad">{{.Error}}</p>{{end}}
-  {{else}}
-  <h1>不用登录</h1>
-  <p>这个网关没有配 API key，不用登录。</p>
-  {{end}}
-</div>
-<script>
-// 主题：跟管理页上那个是同一件事，同一个记法（跟着系统、浅色、深色）。
-//
-// 图标是管理页那一张雪碧里的（/static/icons.svg，Tabler，MIT）：两处摆出
-// 来的是同一个样子。
-(function () {
-  var button = document.getElementById('theme-toggle');
-  if (!button) return;
-  var use = document.getElementById('theme-use');
-  var order = ['', 'light', 'dark'];
-  var names = { '': '跟着系统', light: '浅色', dark: '深色' };
-  var marks = { '': 'sun-moon', light: 'sun', dark: 'moon' };
-  var current = '';
-  try {
-    current = localStorage.getItem('mmxcode-theme') || '';
-  } catch (e) {
-    current = '';
-  }
-  if (order.indexOf(current) < 0) current = '';
-  var paint = function () {
-    if (use) use.setAttribute('href', '/static/icons.svg#' + marks[current]);
-    // 现在是哪个模式，得说得出来：图标变了只是一张图，读屏器读不出来。
-    var text = '主题：' + names[current];
-    button.title = text + '（按一下换一个）';
-    button.setAttribute('aria-label', text);
-    if (current) document.documentElement.setAttribute('data-theme', current);
-    else document.documentElement.removeAttribute('data-theme');
-  };
-  paint();
-  button.addEventListener('click', function () {
-    current = order[(order.indexOf(current) + 1) % order.length];
-    try {
-      localStorage.setItem('mmxcode-theme', current);
-    } catch (e) {
-      /* 存不下也就算了 */
-    }
-    paint();
-  });
-})();
-</script>
-</body>
-</html>
-`
 
 // isChatPath says the path is one of the chat API's.
 //

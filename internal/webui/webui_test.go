@@ -10,9 +10,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
-	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -85,11 +82,12 @@ func newTestWebUI(t *testing.T) (*WebUI, *store.Store) {
 	return newTestWebUIWithConfig(t, config.Default())
 }
 
+// TestAccountsPage says the accounts data carries the accounts and their
+// names. The page itself is drawn by the console (web/); this is the data
+// it draws from.
 func TestAccountsPage(t *testing.T) {
 	w, _ := newTestWebUI(t)
-	req := httptest.NewRequest(http.MethodGet, "/accounts", nil)
-	rec := httptest.NewRecorder()
-	w.ServeHTTP(rec, req)
+	rec := w.do(t, http.MethodGet, "/api/accounts", "")
 	if rec.Code != 200 {
 		t.Fatalf("code = %d", rec.Code)
 	}
@@ -98,8 +96,8 @@ func TestAccountsPage(t *testing.T) {
 	}
 }
 
-// TestTheOverviewPageSaysHowTheGatewayLooks says the front page says how
-// many accounts are there and which of them need a hand.
+// TestTheOverviewPageSaysHowTheGatewayLooks says the overview data says
+// how many accounts are there and which of them need a hand.
 //
 // 一进来就要看见「现在怎么样」：账号多少、剩多少积分、哪里出了事。别的
 // 页面是去做事的，这一页是看情况的。
@@ -113,59 +111,110 @@ func TestTheOverviewPageSaysHowTheGatewayLooks(t *testing.T) {
 		CreatedAt: time.Now(),
 		UpdatedAt: time.Now(),
 	})
-	req := httptest.NewRequest(http.MethodGet, "/", nil)
-	rec := httptest.NewRecorder()
-	w.ServeHTTP(rec, req)
+	rec := w.do(t, http.MethodGet, "/api/overview", "")
 	if rec.Code != 200 {
 		t.Fatalf("code = %d", rec.Code)
 	}
-	body := rec.Body.String()
-	if !strings.Contains(body, "概览") {
-		t.Fatalf("the front page is not the overview: %s", body)
+	var out struct {
+		Total          int `json:"total"`
+		SignedOut      int `json:"signed_out"`
+		AttentionCount int `json:"attention_count"`
+		Attention      []struct {
+			Name  string `json:"name"`
+			State string `json:"state"`
+			Error string `json:"error"`
+		} `json:"attention"`
 	}
-	if !strings.Contains(body, "签出的号") {
-		t.Fatalf("the account that needs a hand is not on the front page: %s", body)
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
 	}
-	if !strings.Contains(body, "需要处理") {
-		t.Fatalf("the front page does not say what needs a hand: %s", body)
+	if out.Total != 2 {
+		t.Fatalf("total = %d, body = %s", out.Total, rec.Body.String())
+	}
+	if out.SignedOut != 1 || out.AttentionCount != 1 {
+		t.Fatalf("signed_out = %d, attention = %d, body = %s", out.SignedOut, out.AttentionCount, rec.Body.String())
+	}
+	if len(out.Attention) != 1 || out.Attention[0].Name != "签出的号" {
+		t.Fatalf("attention = %+v, body = %s", out.Attention, rec.Body.String())
+	}
+	if out.Attention[0].State != "已登出" || out.Attention[0].Error == "" {
+		t.Fatalf("attention = %+v, want the state and why", out.Attention[0])
 	}
 }
 
-// TestTheAccountsPageHasTheTools says the accounts page has the things
+// TestTheAccountsPageHasTheTools says the accounts data has the things
 // that make a hundred accounts manageable.
 //
-// 一百个账号：筛状态、排一下、勾几个一起办。这三样没有的话，一百个
-// 账号就只能一个一个点。
+// 一百个账号：筛状态、排一下、勾几个一起办。这些在页面上做，数据得先
+// 给全：每个号的状态和排序用的名次，按状态分的计数，还有出口组。
 func TestTheAccountsPageHasTheTools(t *testing.T) {
-	w, _ := newTestWebUI(t)
-	req := httptest.NewRequest(http.MethodGet, "/accounts", nil)
-	rec := httptest.NewRecorder()
-	w.ServeHTTP(rec, req)
+	w, s := newTestWebUI(t)
+	ctx := context.Background()
+	s.CreateAccount(ctx, store.Account{
+		ID: "acc_02", Name: "掉的", Status: store.StatusSignedOut,
+		CreatedAt: time.Now(), UpdatedAt: time.Now(),
+	})
+	rec := w.do(t, http.MethodGet, "/api/accounts", "")
 	if rec.Code != 200 {
 		t.Fatalf("code = %d", rec.Code)
 	}
-	body := rec.Body.String()
-	for _, want := range []string{"account-filter", "status-chips", "pick-all", "bulkbar"} {
-		if !strings.Contains(body, want) {
-			t.Fatalf("the accounts page has no %s: %s", want, body)
-		}
+	var out struct {
+		TotalCount     int `json:"total_count"`
+		ActiveCount    int `json:"active_count"`
+		SignedOutCount int `json:"signed_out_count"`
+		ErrorCount     int `json:"error_count"`
+		Accounts       []struct {
+			ID         string `json:"id"`
+			Status     string `json:"status"`
+			StatusRank int    `json:"status_rank"`
+		} `json:"accounts"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.TotalCount != 2 || out.ActiveCount != 1 || out.SignedOutCount != 1 || out.ErrorCount != 0 {
+		t.Fatalf("counts = total %d active %d signed_out %d error %d",
+			out.TotalCount, out.ActiveCount, out.SignedOutCount, out.ErrorCount)
+	}
+	ranks := map[string]int{}
+	for _, a := range out.Accounts {
+		ranks[a.ID] = a.StatusRank
+	}
+	if ranks["acc_01"] != 0 || ranks["acc_02"] != 1 {
+		t.Fatalf("ranks = %v, want the working one before the signed-out one", ranks)
 	}
 }
 
-// TestTheIconsAreServed says the icon sheet is served.
+// TestTheConsoleIsServed says the console's own routes get the app page.
 //
-// 图标是 /static/icons.svg 里的一个 <symbol>：页面用 <use> 引它。没有
-// 这个文件，页面上每一个图标都是空的。
-func TestTheIconsAreServed(t *testing.T) {
-	w, _ := newTestWebUI(t)
-	req := httptest.NewRequest(http.MethodGet, "/static/icons.svg", nil)
-	rec := httptest.NewRecorder()
-	w.ServeHTTP(rec, req)
-	if rec.Code != 200 {
-		t.Fatalf("code = %d", rec.Code)
+// 前端是一个单页应用：页面路由在它自己那边，Go 对任何不是 /api/ 的
+// 路径都回 index.html —— 刷新一下、或者点开别人发来的链接，落到的是
+// 同一页，不是一个 404。
+func TestTheConsoleIsServed(t *testing.T) {
+	if _, err := distFS.ReadFile("dist/index.html"); err != nil {
+		t.Skip("前台还没构建：在 web/ 里跑 npm run build")
 	}
-	if !strings.Contains(rec.Body.String(), "<symbol") {
-		t.Fatalf("the icon sheet has no symbols: %s", rec.Body.String())
+	w, _ := newTestWebUI(t)
+	for _, path := range []string{"/", "/accounts", "/usage", "/signin", "/some/deep/link"} {
+		rec := w.do(t, http.MethodGet, path, "")
+		if rec.Code != 200 {
+			t.Fatalf("%s: code = %d, body = %s", path, rec.Code, rec.Body.String())
+		}
+		if ct := rec.Header().Get("Content-Type"); !strings.Contains(ct, "text/html") {
+			t.Fatalf("%s: content type = %q", path, ct)
+		}
+		if !strings.Contains(rec.Body.String(), "<div id=\"root\">") {
+			t.Fatalf("%s: the app page is missing: %s", path, rec.Body.String())
+		}
+	}
+	// 没人认的接口还是 404，而且是 JSON：API 客户端读得懂 JSON，读不懂
+	// 一个页面。
+	rec := w.do(t, http.MethodGet, "/api/no-such-thing", "")
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("code = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if ct := rec.Header().Get("Content-Type"); !strings.Contains(ct, "json") {
+		t.Fatalf("content type = %q, want json", ct)
 	}
 }
 
@@ -259,30 +308,33 @@ func TestAPIUsageCarriesTheState(t *testing.T) {
 	}
 }
 
-// TestTheUsagePageSaysAnAccountThatWasNeverRead says the page says an
-// account whose credits were never read.
+// TestTheUsagePageSaysAnAccountThatWasNeverRead says the usage data says
+// an account whose credits were never read.
 //
 // 没读过跟读不到是两回事。页面上写「读不到」，人会以为是出了什么
 // 事，要去查站点；其实只是还没轮到读它。
 func TestTheUsagePageSaysAnAccountThatWasNeverRead(t *testing.T) {
 	w, _ := newTestWebUI(t)
-	req := httptest.NewRequest(http.MethodGet, "/usage", nil)
-	rec := httptest.NewRecorder()
-	w.ServeHTTP(rec, req)
+	rec := w.do(t, http.MethodGet, "/api/usage", "")
 	if rec.Code != 200 {
 		t.Fatalf("code = %d", rec.Code)
 	}
-	body := rec.Body.String()
-	if !strings.Contains(body, "还没读") {
-		t.Fatalf("the page does not say the account was never read: %s", body)
+	var out struct {
+		Accounts []struct {
+			ID    string `json:"id"`
+			State string `json:"state"`
+		} `json:"accounts"`
 	}
-	if strings.Contains(body, "读不到") {
-		t.Fatalf("the page says the account cannot be read: %s", body)
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Accounts) != 1 || out.Accounts[0].State != "unread" {
+		t.Fatalf("accounts = %+v, want the one that was never read told apart", out.Accounts)
 	}
 }
 
-// TestTheUsagePageDrawsTheDailyConsumption says the usage page has the
-// chart of the daily consumption and says how much was used today.
+// TestTheUsagePageDrawsTheDailyConsumption says the usage data has the
+// days of the daily consumption and says how much was used today.
 //
 // 图是这件事的正面：每天用掉多少，看得见；今天用掉多少，一眼就看见。
 func TestTheUsagePageDrawsTheDailyConsumption(t *testing.T) {
@@ -300,25 +352,36 @@ func TestTheUsagePageDrawsTheDailyConsumption(t *testing.T) {
 	}
 	s.Clock = time.Now
 
-	req := httptest.NewRequest(http.MethodGet, "/usage", nil)
-	rec := httptest.NewRecorder()
-	w.ServeHTTP(rec, req)
+	rec := w.do(t, http.MethodGet, "/api/usage/days?days=30", "")
 	if rec.Code != 200 {
 		t.Fatalf("code = %d", rec.Code)
 	}
-	body := rec.Body.String()
-	if !strings.Contains(body, "chart-line") {
-		t.Fatalf("the chart is not on the page: %s", body)
+	var out struct {
+		Days          int     `json:"days"`
+		UsedToday     float64 `json:"used_today"`
+		TodayAccounts int     `json:"today_accounts"`
+		Points        []struct {
+			Day      string  `json:"day"`
+			Used     float64 `json:"used"`
+			Accounts int     `json:"accounts"`
+		} `json:"points"`
 	}
-	// 三十天：每一天都有一块可以按的地方。
-	if n := strings.Count(body, `class="chart-day"`); n != 30 {
-		t.Fatalf("chart-day = %d, want 30", n)
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
 	}
-	if !strings.Contains(body, "100.00") {
-		t.Fatalf("today's consumption is not on the page: %s", body)
+	// 三十天：每一天一个点，没有账的那天是零，不是没有那一天。
+	if len(out.Points) != 30 || out.Days != 30 {
+		t.Fatalf("points = %d, days = %d, want 30", len(out.Points), out.Days)
 	}
-	if !strings.Contains(body, "1 个号在用") {
-		t.Fatalf("the count of the accounts is not on the page: %s", body)
+	if out.UsedToday != 100 {
+		t.Fatalf("used_today = %v, want 100", out.UsedToday)
+	}
+	if out.TodayAccounts != 1 {
+		t.Fatalf("today_accounts = %d, want 1", out.TodayAccounts)
+	}
+	last := out.Points[len(out.Points)-1]
+	if last.Used != 100 || last.Accounts != 1 {
+		t.Fatalf("today's point = %+v, body = %s", last, rec.Body.String())
 	}
 }
 
@@ -435,49 +498,30 @@ func TestTheUsageRefreshSaysHowManyWereSkipped(t *testing.T) {
 	}
 }
 
-// TestTheUsagePageHasARefreshButton says the page offers the refresh.
+// TestTheUsagePageHasARefreshButton says the usage data tells whether
+// there is anything to refresh; the button itself is on the page, and the
+// refresh it asks for is POST /api/usage/refresh (see
+// TestTheUsageCanBeRefreshedNow).
 func TestTheUsagePageHasARefreshButton(t *testing.T) {
 	w, _ := newTestWebUI(t)
-	req := httptest.NewRequest(http.MethodGet, "/usage", nil)
-	rec := httptest.NewRecorder()
-	w.ServeHTTP(rec, req)
+	rec := w.do(t, http.MethodPost, "/api/usage/refresh", "")
 	if rec.Code != 200 {
 		t.Fatalf("code = %d", rec.Code)
 	}
-	if !strings.Contains(rec.Body.String(), "usage-refresh") {
-		t.Fatalf("the page has no refresh button: %s", rec.Body.String())
-	}
 }
 
-// TestTheScriptRefreshesTheUsage says the page's script asks for the
-// reading.
-func TestTheScriptRefreshesTheUsage(t *testing.T) {
-	w, _ := newTestWebUI(t)
-	req := httptest.NewRequest(http.MethodGet, "/static/app.js", nil)
-	rec := httptest.NewRecorder()
-	w.ServeHTTP(rec, req)
-	if rec.Code != 200 {
-		t.Fatalf("code = %d", rec.Code)
-	}
-	if !strings.Contains(rec.Body.String(), "/api/usage/refresh") {
-		t.Fatalf("the script does not ask for a reading: %s", rec.Body.String())
-	}
-}
-
-// TestThePageHasAWayOut says the page offers a way out when the gateway
-// has a key to sign in with.
+// TestThePageHasAWayOut says the overview says the gateway has a key to
+// sign in with — only then is there a sign-out to offer.
 //
 // 浏览器里那张票得能删掉，不然退出不了。
 func TestThePageHasAWayOut(t *testing.T) {
 	w, _ := newTestWebUI(t)
 	w.Cfg.Server.APIKeys = []string{"sk-1"}
-	req := httptest.NewRequest(http.MethodGet, "/", nil)
-	rec := httptest.NewRecorder()
-	w.ServeHTTP(rec, req)
+	rec := w.do(t, http.MethodGet, "/api/overview", "")
 	if rec.Code != 200 {
 		t.Fatalf("code = %d", rec.Code)
 	}
-	if !strings.Contains(rec.Body.String(), "/api/session") {
+	if !strings.Contains(rec.Body.String(), `"has_keys":true`) {
 		t.Fatalf("body = %s", rec.Body.String())
 	}
 }
@@ -488,10 +532,11 @@ func TestThePageHasAWayOut(t *testing.T) {
 // 没配 key 的网关不用登录，也就没有那张票可删。
 func TestThePageHasNoWayOutWithoutAKey(t *testing.T) {
 	w, _ := newTestWebUI(t)
-	req := httptest.NewRequest(http.MethodGet, "/", nil)
-	rec := httptest.NewRecorder()
-	w.ServeHTTP(rec, req)
-	if strings.Contains(rec.Body.String(), "/api/session") {
+	rec := w.do(t, http.MethodGet, "/api/overview", "")
+	if rec.Code != 200 {
+		t.Fatalf("code = %d", rec.Code)
+	}
+	if strings.Contains(rec.Body.String(), `"has_keys":true`) {
 		t.Fatalf("body = %s", rec.Body.String())
 	}
 }
@@ -507,46 +552,12 @@ func TestAPICheckin(t *testing.T) {
 	}
 }
 
-// TestNoDataAttributeIsTreatedAsAnAddress says no data attribute has a
-// name Go would take for an address.
-//
-// Go 的 html/template 看见属性名里有 url、src、uri，就把那一条当网址
-// 来转义：换行变成 %0a，socks5 那种地址变成 #ZgotmplZ。data 属性装的是
-// 页面自己的数据，不该受这套规矩管。
-//
-// 属性名里不能有这三个字：data-proxy、data-group-list 这样就没事。
-func TestNoDataAttributeIsTreatedAsAnAddress(t *testing.T) {
-	entries, err := templateFS.ReadDir("templates")
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Go 去掉 data- 之后，名字里带 url、src、uri 的就按网址算。
-	suspect := regexp.MustCompile(`(?i)(url|src|uri)`)
-	attr := regexp.MustCompile(`data-[a-zA-Z0-9_-]+`)
-	for _, e := range entries {
-		if e.IsDir() {
-			continue
-		}
-		body, err := templateFS.ReadFile("templates/" + e.Name())
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, m := range attr.FindAllString(string(body), -1) {
-			name := strings.TrimPrefix(m, "data-")
-			if suspect.MatchString(name) {
-				t.Errorf("%s: the attribute %q is treated as an address by html/template",
-					e.Name(), m)
-			}
-		}
-	}
-}
-
 // TestTheEgressPageKeepsEveryAddressOfAGroup says the addresses of a group
-// reach the browser one by one.
+// reach the browser one by one, as they are.
 //
-// 组里的地址要整个儿装进一个属性里，一行一个。Go 的 html/template 看见
-// 属性名里有 url、src、uri，就当那是网址：换行被换成 %0a，socks5 那种
-// 地址直接被换成 #ZgotmplZ。两条都坏掉，存回去就存成了别的东西。
+// 组里的地址要一条一条地送出去：少了谁，存回去就少了谁。socks5 那种
+// 地址以前被 Go 的模板当成网址换成 #ZgotmplZ，两条都坏掉；现在是 JSON，
+// 地址原样在数组里。
 func TestTheEgressPageKeepsEveryAddressOfAGroup(t *testing.T) {
 	w, _ := newTestWebUI(t)
 	rec := w.do(t, http.MethodPost, "/api/proxy-groups",
@@ -554,52 +565,51 @@ func TestTheEgressPageKeepsEveryAddressOfAGroup(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("the answer is %d: %s", rec.Code, rec.Body.String())
 	}
-	req := httptest.NewRequest(http.MethodGet, "/egress", nil)
-	rec = httptest.NewRecorder()
-	w.ServeHTTP(rec, req)
+	rec = w.do(t, http.MethodGet, "/api/egress", "")
 	if rec.Code != 200 {
 		t.Fatalf("code = %d", rec.Code)
 	}
-	body := rec.Body.String()
-	// 这两条都得原样在页面上：少了谁，存回去就少了谁。
-	for _, u := range []string{"http://127.0.0.1:7890", "socks5h://127.0.0.1:7891"} {
-		if !strings.Contains(body, u) {
-			t.Errorf("the address %q is not on the page: %s", u, body)
+	var out struct {
+		Groups []struct {
+			Name  string   `json:"name"`
+			Addrs []string `json:"addrs"`
+		} `json:"groups"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, g := range out.Groups {
+		if g.Name == "clash" {
+			got = g.Addrs
 		}
 	}
-	// %0a 是换行被当成网址编码过的样子：它在，地址就是粘在一起的。
-	if strings.Contains(body, "%0a") {
-		t.Errorf("the addresses were joined into one line: %s", body)
-	}
-	// #ZgotmplZ 是 Go 说「这个地址我不给」的地方。
-	if strings.Contains(body, "ZgotmplZ") {
-		t.Errorf("an address was refused: %s", body)
+	// 这两条都得原样在：少了谁，存回去就少了谁。
+	if len(got) != 2 || got[0] != "http://127.0.0.1:7890" || got[1] != "socks5h://127.0.0.1:7891" {
+		t.Fatalf("the group's addresses = %v, body = %s", got, rec.Body.String())
 	}
 }
 
 // TestTheAccountsPageKeepsItsOwnAddress says the address of an account
 // reaches the browser as it is.
 //
-// 账号自己那条地址也是塞进属性的。属性名带 url 的话，socks5 那种地址
-// 会被换成 #ZgotmplZ —— 人看着是一串乱码，存回去就把真的地址弄没了。
+// 账号自己那条地址也是原样送出去的：换成 #ZgotmplZ 那种乱码，人看着
+// 就是串乱码，存回去就把真的地址弄没了。
 func TestTheAccountsPageKeepsItsOwnAddress(t *testing.T) {
 	w, s := newTestWebUI(t)
 	if err := s.SetAccountOutlet(context.Background(), "acc_01",
 		"socks5h://10.0.0.6:1080", "", time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	req := httptest.NewRequest(http.MethodGet, "/accounts", nil)
-	rec := httptest.NewRecorder()
-	w.ServeHTTP(rec, req)
+	rec := w.do(t, http.MethodGet, "/api/accounts", "")
 	if rec.Code != 200 {
 		t.Fatalf("code = %d", rec.Code)
 	}
-	body := rec.Body.String()
-	if !strings.Contains(body, "socks5h://10.0.0.6:1080") {
-		t.Errorf("the address is not on the page: %s", body)
+	if !strings.Contains(rec.Body.String(), "socks5h://10.0.0.6:1080") {
+		t.Errorf("the address is not in the answer: %s", rec.Body.String())
 	}
-	if strings.Contains(body, "ZgotmplZ") {
-		t.Errorf("the address was refused: %s", body)
+	if strings.Contains(rec.Body.String(), "ZgotmplZ") {
+		t.Errorf("the address was refused: %s", rec.Body.String())
 	}
 }
 
@@ -683,28 +693,27 @@ func TestAPIAccountsHideTheProxyCredentials(t *testing.T) {
 	}
 }
 
-// TestAccountsPageHideTheProxyCredentials says the page does not carry
-// the proxy's credentials either.
+// TestAccountsPageHideTheProxyCredentials says the egress data — the
+// other place an outlet's address goes out — does not carry the proxy's
+// credentials either.
+//
+// 地址去掉凭据再送出去，是每条路都要守的：少了任何一条，凭据就从那
+// 条路上漏出去了。
 func TestAccountsPageHideTheProxyCredentials(t *testing.T) {
 	w, s := newTestWebUI(t)
 	ctx := context.Background()
-	a, err := s.GetAccount(ctx, "acc_01")
-	if err != nil {
+	if err := s.SetAccountOutlet(ctx, "acc_01", "http://user:secret@127.0.0.1:7890", "", time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	a.ProxyURL = "http://user:secret@127.0.0.1:7890"
-	if err := s.UpdateAccount(ctx, a); err != nil {
-		t.Fatal(err)
-	}
-
-	req := httptest.NewRequest(http.MethodGet, "/accounts", nil)
-	rec := httptest.NewRecorder()
-	w.ServeHTTP(rec, req)
+	rec := w.do(t, http.MethodGet, "/api/egress", "")
 	if rec.Code != 200 {
 		t.Fatalf("code = %d", rec.Code)
 	}
-	if strings.Contains(rec.Body.String(), "secret") {
-		t.Fatalf("the credentials are in the page: %s", rec.Body.String())
+	if strings.Contains(rec.Body.String(), "secret") || strings.Contains(rec.Body.String(), "user:") {
+		t.Fatalf("the credentials are in the answer: %s", rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "127.0.0.1:7890") {
+		t.Fatalf("the address is not there either: %s", rec.Body.String())
 	}
 }
 
@@ -767,7 +776,7 @@ func TestTheAccountListCarriesTheLastError(t *testing.T) {
 	var out struct {
 		Accounts []struct {
 			ID        string `json:"id"`
-			LastError string `json:"lasterror"`
+			LastError string `json:"last_error"`
 		} `json:"accounts"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
@@ -781,7 +790,11 @@ func TestTheAccountListCarriesTheLastError(t *testing.T) {
 	}
 }
 
-// TestTheAccountPageShowsTheLastError says the page says it too.
+// TestTheAccountPageShowsTheLastError says the overview says it too: the
+// account in trouble is on the front page with the reason.
+//
+// 概览上那一行「需要处理」也得带着「为什么」：光有状态，人不知道该做
+// 什么。
 func TestTheAccountPageShowsTheLastError(t *testing.T) {
 	w, s := newTestWebUI(t)
 	ctx := context.Background()
@@ -795,39 +808,56 @@ func TestTheAccountPageShowsTheLastError(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	req := httptest.NewRequest(http.MethodGet, "/accounts", nil)
-	rec := httptest.NewRecorder()
-	w.ServeHTTP(rec, req)
+	rec := w.do(t, http.MethodGet, "/api/overview", "")
 	if rec.Code != 200 {
 		t.Fatalf("code = %d", rec.Code)
 	}
-	if !strings.Contains(rec.Body.String(), a.LastError) {
-		t.Fatalf("the last error is not on the page: %s", rec.Body.String())
+	var out struct {
+		Attention []struct {
+			ID    string `json:"id"`
+			Error string `json:"error"`
+		} `json:"attention"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Attention) != 1 || out.Attention[0].ID != "acc_01" {
+		t.Fatalf("attention = %+v, body = %s", out.Attention, rec.Body.String())
+	}
+	if out.Attention[0].Error != a.LastError {
+		t.Fatalf("the last error = %q, want %q", out.Attention[0].Error, a.LastError)
 	}
 }
 
-// TestTheAccountPageSaysNothingWhenThereIsNoError says a healthy
-// account does not get a place for an error that is not there.
+// TestTheAccountPageSaysNothingWhenThereIsNoError says a healthy account
+// comes with no error text at all.
 //
-// 没有错就别占地方：一页账号，一半是空的说明，就成了一堵墙。
+// 没有错就别给出一句错：一页账号，一半是空的说明，就成了一堵墙。
 func TestTheAccountPageSaysNothingWhenThereIsNoError(t *testing.T) {
 	w, _ := newTestWebUI(t)
-	req := httptest.NewRequest(http.MethodGet, "/accounts", nil)
-	rec := httptest.NewRecorder()
-	w.ServeHTTP(rec, req)
+	rec := w.do(t, http.MethodGet, "/api/accounts", "")
 	if rec.Code != 200 {
 		t.Fatalf("code = %d", rec.Code)
 	}
-	if strings.Contains(rec.Body.String(), `class="err"`) {
-		t.Fatalf("there is an error box for an account that is fine: %s", rec.Body.String())
+	var out struct {
+		Accounts []struct {
+			ID        string `json:"id"`
+			LastError string `json:"last_error"`
+		} `json:"accounts"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Accounts) != 1 || out.Accounts[0].LastError != "" {
+		t.Fatalf("accounts = %+v, want no error text on a healthy account", out.Accounts)
 	}
 }
 
-// TestTheLastErrorIsNotMarkup says the last error is shown as text, not
-// as markup.
+// TestTheLastErrorIsNotMarkup says the last error reaches the console as
+// data, never as markup.
 //
 // 那句话是上游答上来的，里面可能有 <、& 和引号。它是给人看的，不是
-// 给人执行的。
+// 给人执行的：送出去的是 JSON 里的一个字符串，页面按文字摆出来。
 func TestTheLastErrorIsNotMarkup(t *testing.T) {
 	w, s := newTestWebUI(t)
 	ctx := context.Background()
@@ -841,18 +871,24 @@ func TestTheLastErrorIsNotMarkup(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	req := httptest.NewRequest(http.MethodGet, "/accounts", nil)
-	rec := httptest.NewRecorder()
-	w.ServeHTTP(rec, req)
+	rec := w.do(t, http.MethodGet, "/api/accounts", "")
 	if rec.Code != 200 {
 		t.Fatalf("code = %d", rec.Code)
 	}
 	body := rec.Body.String()
 	if strings.Contains(body, `<script>alert`) {
-		t.Fatalf("the last error was written as markup: %s", body)
+		t.Fatalf("the last error was written as raw markup in the answer: %s", body)
 	}
-	if !strings.Contains(body, `&lt;script&gt;`) {
-		t.Fatalf("the last error is not escaped: %s", body)
+	var out struct {
+		Accounts []struct {
+			LastError string `json:"last_error"`
+		} `json:"accounts"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Accounts) != 1 || out.Accounts[0].LastError != a.LastError {
+		t.Fatalf("the last error came out as %q, want it as plain text", out.Accounts[0].LastError)
 	}
 }
 
@@ -920,25 +956,29 @@ func TestAPIPatchOfAnAccountThatIsNotThere(t *testing.T) {
 	}
 }
 
-// TestTheImportPageIsThereWhenNoAPIKeysAreSet says the import page is
-// there when the gateway has no key.
+// TestTheImportPageIsThereWhenNoAPIKeysAreSet says the import data is
+// served when the gateway has no key.
 //
 // 没有 key 的网关只听本机，明文密码不出这台机器，所以上传是开的。
 func TestTheImportPageIsThereWhenNoAPIKeysAreSet(t *testing.T) {
 	w, _ := newTestWebUIWithConfig(t, config.Default())
-	req := httptest.NewRequest(http.MethodGet, "/import", nil)
-	rec := httptest.NewRecorder()
-	w.ServeHTTP(rec, req)
+	rec := w.do(t, http.MethodGet, "/api/import/runs", "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("code = %d", rec.Code)
 	}
-	if !strings.Contains(rec.Body.String(), "批量导入") {
-		t.Fatalf("body = %q", rec.Body.String())
+	var out struct {
+		TextLines int `json:"text_lines"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.TextLines != maxImportTextLines {
+		t.Fatalf("text_lines = %d, want %d", out.TextLines, maxImportTextLines)
 	}
 }
 
-// TestTheImportPageIsThereWhenAPIKeysAreSet says the import page is
-// there even when the gateway has a key.
+// TestTheImportPageIsThereWhenAPIKeysAreSet says the import data is
+// served even when the gateway has a key.
 //
 // 配了 key 就把上传关掉，是从前的规矩，现在不关了：那把 key 就是后台
 // 登录的那把，能登录的人就是管这个网关的人。明文密码走不走内网，是他
@@ -947,41 +987,40 @@ func TestTheImportPageIsThereWhenAPIKeysAreSet(t *testing.T) {
 	cfg := config.Default()
 	cfg.Server.APIKeys = []string{"sk-x"}
 	w, _ := newTestWebUIWithConfig(t, cfg)
-	req := httptest.NewRequest(http.MethodGet, "/import", nil)
-	rec := httptest.NewRecorder()
-	w.ServeHTTP(rec, req)
+	rec := w.do(t, http.MethodGet, "/api/import/runs", "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("code = %d, body = %s", rec.Code, rec.Body.String())
 	}
-	body := rec.Body.String()
-	if !strings.Contains(body, "批量导入") {
-		t.Fatalf("body = %q", body)
+	var out struct {
+		Runs      []any `json:"runs"`
+		TextLines int   `json:"text_lines"`
 	}
-	// 上传的口子得在页面上：只剩一句「这里不开放」不算数。
-	if !strings.Contains(body, "import-form") {
-		t.Fatalf("the upload form is not on the page: %q", body)
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
 	}
-	if strings.Contains(body, "不开放上传") {
-		t.Fatalf("the page still says the upload is shut: %q", body)
+	if out.TextLines != maxImportTextLines {
+		t.Fatalf("text_lines = %d, want the upload to be open", out.TextLines)
 	}
+	// 上传的口子也得在：数据说得出来，接口就得接着。这里是同一个口子
+	// 的另一半 —— POST /api/import 有没有开，见
+	// TestTheImportIsTakenWithAPIKeysAreSet。
 }
 
-// TestTheImportLinkIsInTheNavWhenAPIKeysAreSet says the nav has the
-// import link even when the gateway has a key.
+// TestTheImportLinkIsInTheNavWhenAPIKeysAreSet says the overview still
+// says the gateway has a key, so the console still offers the import and
+// the sign-out.
 //
-// 导航里没有那个链接，页面上就等于没有这个功能：人得自己敲地址。
+// 有 key 的时候导航里照样有导入：页面上的入口在，数据这一半也得在。
 func TestTheImportLinkIsInTheNavWhenAPIKeysAreSet(t *testing.T) {
 	cfg := config.Default()
 	cfg.Server.APIKeys = []string{"sk-x"}
 	w, _ := newTestWebUIWithConfig(t, cfg)
-	req := httptest.NewRequest(http.MethodGet, "/", nil)
-	rec := httptest.NewRecorder()
-	w.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK {
+	rec := w.do(t, http.MethodGet, "/api/overview", "")
+	if rec.Code != 200 {
 		t.Fatalf("code = %d, body = %s", rec.Code, rec.Body.String())
 	}
-	if !strings.Contains(rec.Body.String(), `href="/import"`) {
-		t.Fatalf("the nav has no import link: %q", rec.Body.String())
+	if !strings.Contains(rec.Body.String(), `"has_keys":true`) {
+		t.Fatalf("body = %q", rec.Body.String())
 	}
 }
 
@@ -1218,28 +1257,22 @@ func TestTheImportRefusesALongerPastedList(t *testing.T) {
 	}
 }
 
-// TestTheImportPageHasAPlaceToPasteTheList says the page has a box to
-// paste the list into.
+// TestTheImportPageHasAPlaceToPasteTheList says the import data says how
+// many lines a pasted list may have, so the page can show the limit.
 //
 // 两种交法都要在页面上看得见：上传文件那一个口子，和贴清单那一个。
 func TestTheImportPageHasAPlaceToPasteTheList(t *testing.T) {
 	w, _ := newTestWebUIWithConfig(t, config.Default())
-	req := httptest.NewRequest(http.MethodGet, "/import", nil)
-	rec := httptest.NewRecorder()
-	w.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK {
+	rec := w.do(t, http.MethodGet, "/api/import/runs", "")
+	if rec.Code != 200 {
 		t.Fatalf("code = %d, body = %s", rec.Code, rec.Body.String())
 	}
-	body := rec.Body.String()
-	if !strings.Contains(body, "import-text") {
-		t.Fatalf("the page has no box to paste the list into: %q", body)
-	}
-	if !strings.Contains(body, "100") {
-		t.Fatalf("the page does not say the limit: %q", body)
+	if !strings.Contains(rec.Body.String(), `"text_lines":100`) {
+		t.Fatalf("the answer does not say the limit: %q", rec.Body.String())
 	}
 }
 
-// TestTheImportPageShowsTheRunsBefore says the import page says what
+// TestTheImportPageShowsTheRunsBefore says the import data says what
 // the last imports came to.
 //
 // 跑过的导入要在页面上看得见：人得知道刚才那趟成了几个。
@@ -1251,18 +1284,23 @@ func TestTheImportPageShowsTheRunsBefore(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	req := httptest.NewRequest(http.MethodGet, "/import", nil)
-	rec := httptest.NewRecorder()
-	w.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK {
+	rec := w.do(t, http.MethodGet, "/api/import/runs", "")
+	if rec.Code != 200 {
 		t.Fatalf("code = %d", rec.Code)
 	}
-	body := rec.Body.String()
-	if !strings.Contains(body, "最近的导入") {
-		t.Fatalf("the runs are not on the page: %q", body)
+	var out struct {
+		Runs []struct {
+			ID     string `json:"id"`
+			Source string `json:"source"`
+			OK     int    `json:"ok"`
+			Failed int    `json:"failed"`
+		} `json:"runs"`
 	}
-	if !strings.Contains(body, "web") {
-		t.Fatalf("the source of the run is not on the page: %q", body)
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Runs) != 1 || out.Runs[0].ID != "run_1" || out.Runs[0].Source != "web" {
+		t.Fatalf("runs = %+v, body = %s", out.Runs, rec.Body.String())
 	}
 }
 
@@ -1374,7 +1412,7 @@ func TestTheReloginIsAskedFor(t *testing.T) {
 	}
 }
 
-// TestTheReloginPageListsTheSignedOutAccounts says the relogin page
+// TestTheReloginPageListsTheSignedOutAccounts says the relogin data
 // says which accounts are signed out.
 //
 // 签出了的账号要看得见，才知道该重登谁。
@@ -1387,14 +1425,12 @@ func TestTheReloginPageListsTheSignedOutAccounts(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// 没有密码就登不回去：这样的账号才拿得出手。
+	// 有密码就能自己登回去：这样的账号才拿得出手。
 	if err := s.SetPassword(context.Background(), "acc_09", "cipher", now); err != nil {
 		t.Fatal(err)
 	}
-	req := httptest.NewRequest(http.MethodGet, "/relogin", nil)
-	rec := httptest.NewRecorder()
-	w.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK {
+	rec := w.do(t, http.MethodGet, "/api/relogin", "")
+	if rec.Code != 200 {
 		t.Fatalf("code = %d", rec.Code)
 	}
 	if !strings.Contains(rec.Body.String(), "b@example.com") {
@@ -1402,7 +1438,7 @@ func TestTheReloginPageListsTheSignedOutAccounts(t *testing.T) {
 	}
 }
 
-// TestTheReloginPageListsTheDeadChainAccounts says the relogin page
+// TestTheReloginPageListsTheDeadChainAccounts says the relogin data
 // says which accounts have a dead chain.
 //
 // 刷新令牌的答案丢了以后，那个号就再也没有人能续它了 —— 它跟签出的号
@@ -1420,23 +1456,35 @@ func TestTheReloginPageListsTheDeadChainAccounts(t *testing.T) {
 	if err := s.SetPassword(context.Background(), "acc_11", "cipher", now); err != nil {
 		t.Fatal(err)
 	}
-	req := httptest.NewRequest(http.MethodGet, "/relogin", nil)
-	rec := httptest.NewRecorder()
-	w.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK {
+	rec := w.do(t, http.MethodGet, "/api/relogin", "")
+	if rec.Code != 200 {
 		t.Fatalf("code = %d", rec.Code)
 	}
-	body := rec.Body.String()
-	if !strings.Contains(body, "dead@example.com") {
-		t.Fatalf("the account with the dead chain is not on the page: %q", body)
+	var out struct {
+		Accounts []struct {
+			Email string `json:"email"`
+			Why   string `json:"why"`
+		} `json:"accounts"`
 	}
-	if !strings.Contains(body, "链断了") {
-		t.Fatalf("the page does not say the chain is broken: %q", body)
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, a := range out.Accounts {
+		if a.Email == "dead@example.com" {
+			found = true
+			if a.Why != "链断了" {
+				t.Fatalf("why = %q, want the chain to be said broken", a.Why)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("the account with the dead chain is not in the answer: %q", rec.Body.String())
 	}
 }
 
 // TestTheReloginPageHasNoAccountWithAnotherError says an account that
-// is in error for another reason is not on the relogin page.
+// is in error for another reason is not in the relogin list.
 //
 // 「出错」是宽泛的状态：读不到额度那样的错也是它。那种错不用登回去
 // —— 它自己会好。摆到重登那一页去，人就白按一次。
@@ -1453,14 +1501,12 @@ func TestTheReloginPageHasNoAccountWithAnotherError(t *testing.T) {
 	if err := s.SetPassword(context.Background(), "acc_12", "cipher", now); err != nil {
 		t.Fatal(err)
 	}
-	req := httptest.NewRequest(http.MethodGet, "/relogin", nil)
-	rec := httptest.NewRecorder()
-	w.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK {
+	rec := w.do(t, http.MethodGet, "/api/relogin", "")
+	if rec.Code != 200 {
 		t.Fatalf("code = %d", rec.Code)
 	}
 	if strings.Contains(rec.Body.String(), "other@example.com") {
-		t.Fatalf("an account with another error is on the page: %q", rec.Body.String())
+		t.Fatalf("an account with another error is in the list: %q", rec.Body.String())
 	}
 }
 
@@ -1487,11 +1533,12 @@ func TestOneAccountCanBeSignedInAgain(t *testing.T) {
 }
 
 // TestTheReloginPageHasNoPasswordAccountHasNoButton says an account
-// that has no password is on the page, but with no way to sign it in
-// from there.
+// that has no password is listed, but as one that cannot sign itself
+// back in.
 //
 // 没有密码就没有能登回去的东西：它还是得摆在这儿（它确实断了），
 // 但那个按钮不能有 —— 摆一个按不动的按钮，不如摆一句「去登一次」。
+// 数据这一半说清楚：Can 是 false。
 func TestTheReloginPageHasNoPasswordAccountHasNoButton(t *testing.T) {
 	w, s := newTestWebUIWithConfig(t, config.Default())
 	now := time.Now()
@@ -1501,26 +1548,40 @@ func TestTheReloginPageHasNoPasswordAccountHasNoButton(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	req := httptest.NewRequest(http.MethodGet, "/relogin", nil)
-	rec := httptest.NewRecorder()
-	w.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK {
+	rec := w.do(t, http.MethodGet, "/api/relogin", "")
+	if rec.Code != 200 {
 		t.Fatalf("code = %d", rec.Code)
 	}
-	body := rec.Body.String()
-	if !strings.Contains(body, "c@example.com") {
-		t.Fatalf("an account without a password is not on the page: %q", body)
+	var out struct {
+		Can      int `json:"can"`
+		Accounts []struct {
+			ID    string `json:"id"`
+			Email string `json:"email"`
+			Can   bool   `json:"can"`
+		} `json:"accounts"`
 	}
-	if strings.Contains(body, `data-relogin="acc_10"`) {
-		t.Fatalf("the page offers to sign in an account it has no password for: %q", body)
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
 	}
-	if !strings.Contains(body, "去登一次") {
-		t.Fatalf("the page does not say how to sign that account in: %q", body)
+	if out.Can != 0 {
+		t.Fatalf("can = %d, want none that can sign itself back in", out.Can)
+	}
+	found := false
+	for _, a := range out.Accounts {
+		if a.ID == "acc_10" {
+			found = true
+			if a.Can {
+				t.Fatalf("the answer offers to sign in an account it has no password for: %s", rec.Body.String())
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("an account without a password is not in the list: %q", rec.Body.String())
 	}
 }
 
-// TestTheReloginPageHasNoCipherText says the page does not carry the
-// password that is stored.
+// TestTheReloginPageHasNoCipherText says the relogin data does not carry
+// the password that is stored.
 //
 // 存的密码是加密的，可它也不该到页面上。
 func TestTheReloginPageHasNoCipherText(t *testing.T) {
@@ -1535,33 +1596,35 @@ func TestTheReloginPageHasNoCipherText(t *testing.T) {
 	if err := s.SetPassword(context.Background(), "acc_11", "ciphertext", now); err != nil {
 		t.Fatal(err)
 	}
-	req := httptest.NewRequest(http.MethodGet, "/relogin", nil)
-	rec := httptest.NewRecorder()
-	w.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK {
+	rec := w.do(t, http.MethodGet, "/api/relogin", "")
+	if rec.Code != 200 {
 		t.Fatalf("code = %d", rec.Code)
 	}
 	if strings.Contains(rec.Body.String(), "ciphertext") {
-		t.Fatalf("the stored password is on the page: %q", rec.Body.String())
+		t.Fatalf("the stored password is in the answer: %q", rec.Body.String())
 	}
 }
 
-// TestTheImportPageSaysThePasswordsAreNotKept says the import page
-// says so when the passwords are not kept.
+// TestTheImportPageSaysThePasswordsAreNotKept says the import data says
+// so when the passwords are not kept.
 //
 // 没有密钥的时候密码不入库。页面上一个字都不说，人就以为每个账号以
 // 后都能自己登回去——账号掉线的时候才知道，那时已经晚了。
 func TestTheImportPageSaysThePasswordsAreNotKept(t *testing.T) {
 	w, _ := newTestWebUIWithConfig(t, config.Default())
 	w.PasswordNote = "密码没有存进库里（没有 MMXCODE_PASSWORD_KEY）。"
-	req := httptest.NewRequest(http.MethodGet, "/import", nil)
-	rec := httptest.NewRecorder()
-	w.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK {
+	rec := w.do(t, http.MethodGet, "/api/import/runs", "")
+	if rec.Code != 200 {
 		t.Fatalf("code = %d", rec.Code)
 	}
-	if !strings.Contains(rec.Body.String(), "密码没有存进库里") {
-		t.Fatalf("body = %q", rec.Body.String())
+	var out struct {
+		PasswordNote string `json:"password_note"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.PasswordNote != w.PasswordNote {
+		t.Fatalf("password_note = %q, want %q", out.PasswordNote, w.PasswordNote)
 	}
 }
 
@@ -1760,8 +1823,8 @@ func TestTheReasonARunFailedAsAWholeIsNotLost(t *testing.T) {
 	}
 }
 
-// TestTheHistorySaysWhyARunFailedAsAWhole says the page says why a run
-// failed as a whole, after a reload.
+// TestTheHistorySaysWhyARunFailedAsAWhole says the import data says why a
+// run failed as a whole, after a reload.
 //
 // 整趟没成的导入，成功和失败都是零。刷新一次页面，光看那两个数，看不
 // 出这一趟出了什么事——像是这一趟什么都没干。理由得摆在眼前：那一行
@@ -1779,32 +1842,55 @@ func TestTheHistorySaysWhyARunFailedAsAWhole(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	req := httptest.NewRequest(http.MethodGet, "/import", nil)
-	rec := httptest.NewRecorder()
-	w.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK {
+	rec := w.do(t, http.MethodGet, "/api/import/runs", "")
+	if rec.Code != 200 {
 		t.Fatalf("code = %d", rec.Code)
 	}
-	body := rec.Body.String()
-	if !strings.Contains(body, "the key is not right") {
-		t.Fatalf("the page does not say why the run failed: %q", body)
+	var out struct {
+		Runs []struct {
+			Whole string `json:"whole"`
+		} `json:"runs"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Runs) != 1 || !strings.Contains(out.Runs[0].Whole, "the key is not right") {
+		t.Fatalf("runs = %+v, want the reason the run failed as a whole", out.Runs)
 	}
 }
 
-// TestTheImportResultsScriptSurvivesAResultsThatIsNotAnArray says the
-// page's script does not throw on a run whose results are not an array.
+// TestTheImportRunSurvivesAResultsThatIsNotAnArray says a run whose
+// stored results are not an array still comes out of the endpoint.
 //
-// 脚本那一半也守着：它拿到一个不是数组的东西时不许炸，也不许把结果表
-// 藏着。这一半是 node 跑的：这个仓库没有别的跑法，node 不在的时候
-// 这一条就跳过去——Go 那一半（存下来的结果得是 "[]"）还是照样守着。
-func TestTheImportResultsScriptSurvivesAResultsThatIsNotAnArray(t *testing.T) {
-	node, err := exec.LookPath("node")
-	if err != nil {
-		t.Skip("no node in this environment")
+// 存下来的结果是一串 JSON。那一串以前可能是 "null"，读的时候直接拿走
+// 就是 nil 切片 —— 这里守着：不是数组的那一串不该让整个答案掉下去，
+// 结果当它没有，台账还在。
+func TestTheImportRunSurvivesAResultsThatIsNotAnArray(t *testing.T) {
+	w, s := newTestWebUIWithConfig(t, config.Default())
+	now := time.Now()
+	if err := s.CreateImportRun(context.Background(), store.ImportRun{
+		ID: "run_1", Source: "web", StartedAt: now, Total: 1,
+	}); err != nil {
+		t.Fatal(err)
 	}
-	p := exec.Command(node, filepath.Join("testdata", "import_results_guard.js"))
-	if out, err := p.CombinedOutput(); err != nil {
-		t.Fatalf("the script guard failed: %v\n%s", err, out)
+	if err := s.FinishImportRun(context.Background(), "run_1", now, 0, 1, "null"); err != nil {
+		t.Fatal(err)
+	}
+	rec := w.do(t, http.MethodGet, "/api/import/runs", "")
+	if rec.Code != 200 {
+		t.Fatalf("code = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var out struct {
+		Runs []struct {
+			ID      string  `json:"id"`
+			Results []any   `json:"results"`
+		} `json:"runs"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Runs) != 1 || out.Runs[0].ID != "run_1" {
+		t.Fatalf("runs = %+v, body = %s", out.Runs, rec.Body.String())
 	}
 }
 
@@ -1917,11 +2003,13 @@ func TestTheAccountPointsAtAGroup(t *testing.T) {
 	}
 }
 
-// TestTheCheckinButtonIsThereForEveryAccount says every account has a
-// check-in button, even one that checked in today.
+// TestTheCheckinButtonIsThereForEveryAccount says every account's data
+// says whether it checked in today and how many days in a row — the
+// button is on the page for every account either way.
 //
 // 自动签到每天 00:00 把大家都签了，按钮于是都没了：人想手动签一个号，
-// 按键却不在那儿，看着像坏了。
+// 按键却不在那儿，看着像坏了。数据这边一个号不少，签过了的也在列表
+// 里，带着「今天签了、连着几天」。
 func TestTheCheckinButtonIsThereForEveryAccount(t *testing.T) {
 	w, s := newTestWebUI(t)
 	ctx := context.Background()
@@ -1932,14 +2020,25 @@ func TestTheCheckinButtonIsThereForEveryAccount(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	req := httptest.NewRequest(http.MethodGet, "/accounts", nil)
-	rec := httptest.NewRecorder()
-	w.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK {
+	rec := w.do(t, http.MethodGet, "/api/accounts", "")
+	if rec.Code != 200 {
 		t.Fatalf("code = %d", rec.Code)
 	}
-	if !strings.Contains(rec.Body.String(), `data-checkin="acc_01"`) {
-		t.Fatalf("the account that checked in today has no check-in button: %q", rec.Body.String())
+	var out struct {
+		Accounts []struct {
+			ID        string `json:"id"`
+			CheckedIn bool   `json:"checked_in"`
+			Streak    int    `json:"streak"`
+		} `json:"accounts"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Accounts) != 1 || out.Accounts[0].ID != "acc_01" {
+		t.Fatalf("accounts = %+v, body = %s", out.Accounts, rec.Body.String())
+	}
+	if !out.Accounts[0].CheckedIn || out.Accounts[0].Streak != 3 {
+		t.Fatalf("account = %+v, want it checked in with a streak of 3", out.Accounts[0])
 	}
 }
 

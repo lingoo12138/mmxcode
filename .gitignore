@@ -27,8 +27,13 @@ accounts-export.txt
 # Python 的缓存（计划检查的脚本留下的）
 __pycache__/
 
-# 发布包
-dist/
+# 发布包（只在仓库根目录下的那个）
+/dist/
+
+# 前端的构建产物：只留一个占位文件，go:embed 要这个目录在
+internal/webui/dist/assets/
+internal/webui/dist/index.html
+internal/webui/dist/.vite/
 
 # 预览用的临时服务（不进版本库）
 /cmd/previewtmp/

@@ -1,23 +1,21 @@
-// Package webui serves the management pages and the management API.
+// Package webui serves the management API and the management console.
 //
-// The pages are rendered on the server; the script on them only
-// changes what has to be changed. Nothing is rebuilt in the browser.
+// The console is a single-page app (web/, React + TypeScript + shadcn/ui):
+// it is built into dist/ and embedded in the binary, so the gateway is
+// still one file. This package answers the calls the app makes with JSON;
+// the pages are the app's own routes.
 package webui
 
 import (
 	"context"
 	"crypto/rand"
-	"embed"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"html/template"
 	"log"
 	"net/http"
-	"net/url"
 	"os"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -33,12 +31,6 @@ import (
 	"github.com/lingoo12138/mmxcode/internal/store"
 	"github.com/lingoo12138/mmxcode/internal/usage"
 )
-
-//go:embed templates/*.html
-var templateFS embed.FS
-
-//go:embed static/*
-var staticFS embed.FS
 
 // pendingLogin is a sign-in that is waiting for the user.
 type pendingLogin struct {
@@ -112,10 +104,8 @@ type WebUI struct {
 	// cannot sign itself back in, and the person has to know that
 	// before the account drops out.
 	PasswordNote string
-
-	tmpl    *template.Template
-	mu      sync.Mutex
-	pending map[string]*pendingLogin
+	mu           sync.Mutex
+	pending      map[string]*pendingLogin
 	// pendingTTL is how long a sign-in that has ended is kept. It is a
 	// field so that a test can make it short.
 	pendingTTL time.Duration
@@ -214,18 +204,10 @@ func (r *checkinRun) state() map[string]any {
 
 // New makes the WebUI.
 func New(mgr *manager.Manager, cfg config.Config, s *store.Store) *WebUI {
-	// Only the layout is parsed here. Every page defines "content",
-	// and one set of templates for all of them would keep only the
-	// last page's content, so every page would render the last one.
-	tmpl := template.Must(template.New("mmxcode").Funcs(template.FuncMap{
-		"num":      num,
-		"clipMail": clipMail, "host": hostOf,
-	}).ParseFS(templateFS, "templates/layout.html"))
 	return &WebUI{
 		Mgr:        mgr,
 		Cfg:        cfg,
 		Store:      s,
-		tmpl:       tmpl,
 		pending:    map[string]*pendingLogin{},
 		pendingTTL: defaultPendingTTL,
 		// 补签那一趟是后台的活儿：它得活到签完。默认是背景的，网关
@@ -235,116 +217,73 @@ func New(mgr *manager.Manager, cfg config.Config, s *store.Store) *WebUI {
 }
 
 // ServeHTTP routes a request.
+//
+// Anything that is not an API call is the console itself (see spa.go).
+// The API calls are the app's; the answers are JSON, and a path nobody
+// knows is a 404.
 func (w *WebUI) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
+	if r.URL.Path != "/api" && !strings.HasPrefix(r.URL.Path, "/api/") {
+		w.serveSPA(rw, r)
+		return
+	}
 	switch r.URL.Path {
-	case "/static/app.js":
-		w.serveStatic(rw, r, "app.js", "application/javascript; charset=utf-8")
-		return
-	case "/static/app.css":
-		w.serveStatic(rw, r, "app.css", "text/css; charset=utf-8")
-		return
-	case "/static/icons.svg":
-		w.serveStatic(rw, r, "icons.svg", "image/svg+xml; charset=utf-8")
-		return
+	case "/api/overview":
+		w.apiOverview(rw, r)
 	case "/api/accounts":
 		w.apiAccounts(rw, r)
-		return
 	case "/api/accounts/export":
 		w.apiAccountsExport(rw, r)
-		return
 	case "/api/accounts/poll":
 		w.apiPoll(rw, r)
-		return
 	case "/api/usage":
 		w.apiUsage(rw, r)
-		return
 	case "/api/usage/refresh":
 		w.apiUsageRefresh(rw, r)
-		return
 	case "/api/usage/day":
 		w.apiUsageDay(rw, r)
-		return
+	case "/api/usage/days":
+		w.apiUsageDays(rw, r)
 	case "/api/egress":
 		w.apiEgress(rw, r)
-		return
 	case "/api/proxy-groups":
 		w.apiProxyGroups(rw, r)
-		return
 	case "/api/egress/test":
 		w.apiEgressTest(rw, r)
-		return
 	case "/api/sessions":
 		w.apiSessions(rw, r)
-		return
 	case "/api/events":
 		w.apiEvents(rw, r)
-		return
 	case "/api/import":
 		w.apiImport(rw, r)
-		return
+	case "/api/import/runs":
+		w.apiImportRuns(rw, r)
 	case "/api/relogin":
 		w.apiRelogin(rw, r)
-		return
 	case "/api/checkin":
 		w.apiCheckinAll(rw, r)
-		return
 	case "/api/keys":
 		w.apiKeys(rw, r)
-		return
-	}
-	if strings.HasPrefix(r.URL.Path, "/api/keys/") {
-		w.apiKey(rw, r)
-		return
-	}
-	if strings.HasPrefix(r.URL.Path, "/api/accounts/") {
-		w.apiAccount(rw, r)
-		return
-	}
-	if strings.HasPrefix(r.URL.Path, "/api/import/") {
-		w.apiImportRun(rw, r)
-		return
-	}
-	if strings.HasPrefix(r.URL.Path, "/api/relogin/") {
-		w.apiReloginOne(rw, r)
-		return
-	}
-	switch r.URL.Path {
-	case "/":
-		w.page(rw, r, "overview.html", w.overviewData)
-	case "/accounts":
-		w.page(rw, r, "accounts.html", w.accountsData)
-	case "/egress":
-		w.page(rw, r, "egress.html", w.egressData)
-	case "/usage":
-		w.page(rw, r, "usage.html", w.usagePage(r))
-	case "/login":
-		w.page(rw, r, "login.html", w.loginData)
-	case "/import":
-		// 上传不再因为配了 key 就关着：那把 key 就是后台登录的那把，
-		// 能登录的人就是管这个网关的人，明文密码走不走内网是他自己
-		// 的选择。上传这个口子跟后台的其它页面一样，钥匙管着。
-		w.page(rw, r, "import.html", w.importData)
-	case "/relogin":
-		// 重登页不接触明文密码：它登的是已经签出的账号，用的是库里
-		// 存着的那一份。
-		w.page(rw, r, "relogin.html", w.reloginData)
-	case "/keys":
-		w.page(rw, r, "keys.html", w.keysData)
+	case "/api/signins":
+		w.apiSignins(rw, r)
 	default:
-		http.NotFound(rw, r)
+		if strings.HasPrefix(r.URL.Path, "/api/keys/") {
+			w.apiKey(rw, r)
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/api/accounts/") {
+			w.apiAccount(rw, r)
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/api/import/") {
+			w.apiImportRun(rw, r)
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/api/relogin/") {
+			w.apiReloginOne(rw, r)
+			return
+		}
+		writeJSONStatus(rw, http.StatusNotFound, map[string]any{"error": "no such endpoint"})
 	}
-}
-
-// num is a number that may not be there.
-//
-// The credits are pointers, so that an account whose ledger could not
-// be read is left out rather than counted as zero. A page has to show
-// a number, so the pointer is read here.
-func num(v *float64) float64 {
-	if v == nil {
-		return 0
-	}
-	return *v
 }
 
 // stateWord is the state of an account in words a person reads.
@@ -364,346 +303,6 @@ func stateWord(a store.Account) string {
 	return "出错"
 }
 
-// serveStatic gives a file from the static directory.
-func (w *WebUI) serveStatic(rw http.ResponseWriter, r *http.Request, name, contentType string) {
-	b, err := staticFS.ReadFile("static/" + name)
-	if err != nil {
-		http.Error(rw, "not found", http.StatusNotFound)
-		return
-	}
-	rw.Header().Set("Content-Type", contentType)
-	rw.Write(b)
-}
-
-// pageNames says what a page is called and which nav item is the one
-// being looked at.
-//
-// 名字是人读的中文，导航上那一个亮起来靠的是 Nav。
-var pageNames = map[string]struct {
-	Title string
-	Nav   string
-}{
-	"overview": {"概览", "overview"},
-	"accounts": {"账号", "accounts"},
-	"egress":   {"出口", "egress"},
-	"usage":    {"用量", "usage"},
-	"keys":     {"密钥", "keys"},
-	"login":    {"登录", "login"},
-	"import":   {"导入", "import"},
-	"relogin":  {"重登", "relogin"},
-}
-
-// page renders one page.
-func (w *WebUI) page(rw http.ResponseWriter, r *http.Request, name string, data func(context.Context) (map[string]any, error)) {
-	d, err := data(r.Context())
-	if err != nil {
-		http.Error(rw, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	key := strings.TrimSuffix(name, ".html")
-	d["Title"] = key
-	d["Nav"] = ""
-	if p, ok := pageNames[key]; ok {
-		d["Title"] = p.Title
-		d["Nav"] = p.Nav
-	}
-	// 配了 key 才有登录和退出可做：没配 key 的网关不用登录。
-	d["HasKeys"] = len(w.Cfg.Server.APIKeys) > 0
-	// 侧边栏上那个账号数：每一页都在，一个数就够。
-	if accounts, err := w.Store.ListAccounts(r.Context()); err == nil {
-		d["AccountCount"] = len(accounts)
-	} else {
-		d["AccountCount"] = 0
-	}
-	// The page brings its own "content", so it is parsed into a copy
-	// of the layout.
-	tmpl, err := w.tmpl.Clone()
-	if err != nil {
-		http.Error(rw, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	if _, err := tmpl.ParseFS(templateFS, "templates/"+name); err != nil {
-		http.Error(rw, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	var buf strings.Builder
-	if err := tmpl.ExecuteTemplate(&buf, "layout", d); err != nil {
-		http.Error(rw, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	rw.Header().Set("Content-Type", "text/html; charset=utf-8")
-	rw.Write([]byte(buf.String()))
-}
-
-// accountsData is the accounts page's data.
-func (w *WebUI) accountsData(ctx context.Context) (map[string]any, error) {
-	accounts, err := w.Store.ListAccounts(ctx)
-	if err != nil {
-		return nil, err
-	}
-	groups, err := w.Store.ListProxyGroups(ctx)
-	if err != nil {
-		return nil, err
-	}
-	snaps, err := w.Store.LatestUsageSnapshots(ctx)
-	if err != nil {
-		return nil, err
-	}
-	byAccount := map[string]store.UsageSnapshot{}
-	for _, s := range snaps {
-		byAccount[s.AccountID] = s
-	}
-	out := make([]map[string]any, 0, len(accounts))
-	active, signedOut, errored := 0, 0, 0
-	for _, a := range accounts {
-		snap := byAccount[a.ID]
-		checkedIn, streak := w.todayCheckin(ctx, a.ID)
-		switch a.Status {
-		case store.StatusActive:
-			active++
-		case store.StatusSignedOut:
-			signedOut++
-		default:
-			errored++
-		}
-		// 额度还剩多少，是那个账号还能用多久的意思。摆成一条量表，
-		// 扫一眼就知道谁快见底了。
-		pct, bar := 0.0, ""
-		if snap.Granted > 0 {
-			pct = snap.Remaining / snap.Granted * 100
-		}
-		switch {
-		case pct <= 0:
-			bar = "bad"
-		case pct < 20:
-			bar = "warn"
-		}
-		model, used, hasWindow := w.windowTop(ctx, a.ID)
-		out = append(out, map[string]any{
-			"ID":     a.ID,
-			"Name":   a.Name,
-			"Email":  a.Email,
-			"Status": a.Status,
-			// 排序按人的看法来：正常的在前面，然后是签出的，最后是
-			// 出错的。排反了就是坏的在前（点一下就反过来）。
-			"StatusRank":    statusRank(a.Status),
-			"ProxyURL":      egress.Redacted(a.ProxyURL),
-			"ProxyGroup":    a.ProxyGroup,
-			"HasAmounts":    snap.HasAmounts,
-			"Granted":       snap.Granted,
-			"Remaining":     snap.Remaining,
-			"Pct":           pct,
-			"Bar":           bar,
-			"Plan":          snap.Plan,
-			"WindowsError":  snap.WindowsError,
-			"WindowSummary": w.windowSummary(ctx, a.ID),
-			"WindowModel":   model,
-			"WindowUsed":    used,
-			"HasWindow":     hasWindow,
-			"CheckedIn":     checkedIn,
-			"Streak":        streak,
-			// State is the state in words a person reads. It is not
-			// always the status: a dead refresh chain is an error, but
-			// saying so hides that only a sign-in can mend it.
-			"State": stateWord(a),
-			// NeedsLogin says whether this account has to be signed in
-			// again: the action for it lives on the relogin page.
-			"NeedsLogin": manager.NeedsLogin(a),
-			// 账号在 error 或者 signed_out 的时候，光有状态是没用的：
-			// 上一次为什么失败，才是那个人要做的事。
-			"LastError": a.LastError,
-		})
-	}
-	return map[string]any{
-		"Accounts": out, "Groups": groupList(groups),
-		"TotalCount": len(accounts), "ActiveCount": active,
-		"SignedOutCount": signedOut, "ErrorCount": errored,
-	}, nil
-}
-
-// overviewData is the overview page's data.
-//
-// 概览是「网关现在的样子」：多少账号在站着，还剩多少积分，哪里出了
-// 事。看数的人想的是「哪儿出事了」，所以每一件要人动手的事都得摆在这
-// 一页上，不必先去别的页找一遍。
-func (w *WebUI) overviewData(ctx context.Context) (map[string]any, error) {
-	accounts, err := w.Store.ListAccounts(ctx)
-	if err != nil {
-		return nil, err
-	}
-	snaps, err := w.Store.LatestUsageSnapshots(ctx)
-	if err != nil {
-		return nil, err
-	}
-	summary := usage.Aggregate(snaps, accounts, time.Now())
-
-	// 账号按状态分。active 以外的都要人来管：签出的要重登，出错的要
-	// 看它为什么错。
-	active, signedOut, errored := 0, 0, 0
-	attention := make([]map[string]any, 0, 8)
-	attentionCount := 0
-	for _, a := range accounts {
-		switch a.Status {
-		case store.StatusActive:
-			active++
-		case store.StatusSignedOut:
-			signedOut++
-		default:
-			errored++
-		}
-		if a.Status == store.StatusActive {
-			continue
-		}
-		attentionCount++
-		if len(attention) >= 8 {
-			continue
-		}
-		attention = append(attention, map[string]any{
-			"ID": a.ID, "Name": a.Name, "Email": a.Email,
-			"Status": a.Status, "Error": a.LastError,
-			// 要登回去的账号，指到重登那一页去：那儿有办法，人在
-			// 账号那一页只能看见一句错。
-			"Login": manager.NeedsLogin(a),
-			// State is the word for the state: 链断了 and 出错 are
-			// different things to do about.
-			"State": stateWord(a),
-		})
-	}
-
-	// 今天签到的号。签到那一趟只签 active 的号，所以分母是 active。
-	checkedToday, err := w.Store.CountDayCheckins(ctx, store.DayKey(time.Now()))
-	if err != nil {
-		return nil, err
-	}
-
-	// 今天用掉多少积分：账本上的累计数跟昨天那次读数比出来的那一截。
-	usedToday, todayAccounts, err := w.usedToday(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	// 出口：在用的那些，健康的和没测过的分开数。
-	outlets, err := w.egressRows(ctx)
-	if err != nil {
-		return nil, err
-	}
-	egressOK, egressUntested := 0, 0
-	for _, o := range outlets {
-		switch {
-		case o["OK"] == true:
-			egressOK++
-		case o["Checked"] == false:
-			egressUntested++
-		}
-	}
-
-	// 聊天用的 key：能用的和撤销了的分开数。
-	keys, err := w.Store.ListAPIKeys(ctx)
-	if err != nil {
-		return nil, err
-	}
-	keysLive, keysRevoked := 0, 0
-	for _, k := range keys {
-		if k.RevokedAt == nil {
-			keysLive++
-		} else {
-			keysRevoked++
-		}
-	}
-
-	// 最近的导入：给人看「刚才那一趟成了几个」。
-	runs, err := w.Store.ListImportRuns(ctx, 5)
-	if err != nil {
-		return nil, err
-	}
-	runRows := make([]map[string]any, 0, len(runs))
-	for _, r := range runs {
-		runRows = append(runRows, map[string]any{
-			"ID": r.ID, "Source": r.Source, "StartedAt": r.StartedAt,
-			"OK": r.OK, "Failed": r.Failed,
-		})
-	}
-
-	return map[string]any{
-		"Total": len(accounts), "Active": active,
-		"SignedOut": signedOut, "Errored": errored,
-		"Attention": attention, "AttentionCount": attentionCount,
-		"Remaining": summary.TotalRemaining, "Granted": summary.TotalGranted,
-		"Readings": summary.Readings, "Unread": summary.AccountsUnread,
-		"UpdatedAt":    summary.UpdatedAt,
-		"CheckedToday": checkedToday, "Waiting": active - checkedToday,
-		"UsedToday": usedToday, "TodayAccounts": todayAccounts,
-		"Egress": outlets, "EgressOK": egressOK, "EgressUntested": egressUntested,
-		"KeysLive": keysLive, "KeysRevoked": keysRevoked,
-		"Runs": runRows,
-		// 那条横条上每一段占多宽。页面上算百分比要除法，除零是 NaN，
-		// 摆到 style 里就成了一段没宽度的怪东西：这里算好给页面。
-		"ActivePct":    percent(active, len(accounts)),
-		"SignedOutPct": percent(signedOut, len(accounts)),
-		"ErroredPct":   percent(errored, len(accounts)),
-		"EgressPct":    percent(egressOK, len(outlets)),
-	}, nil
-}
-
-// percent gives how much of the whole a part is, in percent.
-//
-// 一个都没有的时候是零：没有账号的那条横条是空的，不是一段宽度没定义
-// 的东西。
-func percent(part, whole int) float64 {
-	if whole <= 0 {
-		return 0
-	}
-	return float64(part) / float64(whole) * 100
-}
-
-// groupList gives the groups for the page: the name and how many
-// addresses it has.
-func groupList(groups []store.ProxyGroup) []map[string]any {
-	out := make([]map[string]any, 0, len(groups))
-	for _, g := range groups {
-		out = append(out, map[string]any{
-			"Name":   g.Name,
-			"Global": g.Name == store.GlobalGroup,
-			"Count":  len(g.URLs),
-		})
-	}
-	return out
-}
-
-// windowSummary gives a one-line summary of the account's windows.
-func (w *WebUI) windowSummary(ctx context.Context, accountID string) string {
-	ws, err := w.Mgr.LatestWindows(ctx, accountID)
-	if err != nil || len(ws) == 0 {
-		return ""
-	}
-	parts := make([]string, 0, len(ws))
-	for _, x := range ws {
-		if x.Unlimited {
-			parts = append(parts, fmt.Sprintf("%s 不限", x.ModelName))
-			continue
-		}
-		parts = append(parts, fmt.Sprintf("%s %.0f%%", x.ModelName, x.Used))
-	}
-	return strings.Join(parts, " · ")
-}
-
-// windowTop gives the window that is closest to running out.
-//
-// 表里只摆一个：用的最多的那个。摆全了就得三行，行高就不齐了。
-func (w *WebUI) windowTop(ctx context.Context, accountID string) (string, float64, bool) {
-	ws, err := w.Mgr.LatestWindows(ctx, accountID)
-	if err != nil || len(ws) == 0 {
-		return "", 0, false
-	}
-	top := ws[0]
-	for _, x := range ws[1:] {
-		if x.Used > top.Used {
-			top = x
-		}
-	}
-	return top.ModelName, top.Used, true
-}
-
 // statusRank says how bad a status is, for sorting.
 //
 // 排的时候要按人的看法来：正常的在前面，然后是签出去的，最后是出错
@@ -717,155 +316,6 @@ func statusRank(status string) int {
 	default:
 		return 2
 	}
-}
-
-// clipMail shortens an email from the back.
-//
-// 前面那一截才是能认出这个号的地方：backup.one@example.com 和
-// backup.two@example.com 就差在前面。域名多半都一样，剪掉不要紧。
-// 完整的那一句在 title 里。
-func clipMail(s string) string {
-	r := []rune(s)
-	if len(r) <= 26 {
-		return s
-	}
-	return string(r[:25]) + "…"
-}
-
-// hostOf gives the host of an address, with the port.
-//
-// 「direct」那种不是地址的，原样还回去。
-func hostOf(raw string) string {
-	if raw == "" {
-		return ""
-	}
-	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" {
-		return raw
-	}
-	return u.Host
-}
-
-// jsonList turns a list of strings into one JSON array.
-//
-// 组里的地址要整个儿塞进一个属性里。用换行连起来是不行的：Go 的
-// html/template 看见属性名里有 url，就当那是网址，把换行变成 %0a，
-// 一行一个的地址就粘成了一条。所以这里给一个 JSON 数组，
-// 属性名也避开 url、src、uri 这几个字。
-func jsonList(items []string) string {
-	b, err := json.Marshal(items)
-	if err != nil {
-		return "[]"
-	}
-	return string(b)
-}
-
-// todayCheckin says whether the account has checked in today.
-func (w *WebUI) todayCheckin(ctx context.Context, accountID string) (bool, int) {
-	day := store.DayKey(time.Now())
-	list, err := w.Store.ListCheckins(ctx, accountID, 5)
-	if err != nil {
-		return false, 0
-	}
-	for _, c := range list {
-		if c.Day == day {
-			return c.Outcome == "claimed" || c.Outcome == "done", c.Streak
-		}
-	}
-	return false, 0
-}
-
-// egressRows gives the outlets that are in use, with their health.
-//
-// 列的是在用的那些：全局默认，加上账号自己写的地址。列那些没人走的地址
-// 没有意义 —— 「可用」什么也不说明。
-func (w *WebUI) egressRows(ctx context.Context) ([]map[string]any, error) {
-	health, err := w.Store.EgressHealth(ctx)
-	if err != nil {
-		return nil, err
-	}
-	byURL := map[string]store.EgressHealth{}
-	for _, h := range health {
-		byURL[h.URL] = h
-	}
-	accounts, err := w.Store.ListAccounts(ctx)
-	if err != nil {
-		return nil, err
-	}
-	groups, err := w.Store.ListProxyGroups(ctx)
-	if err != nil {
-		return nil, err
-	}
-	// 库里还没有全局组的时候，配置里那个全局默认就是全局组。
-	gm := egress.GroupsWithDefault(egress.GroupMap(groups), w.Cfg.Proxy.Default)
-	var out []map[string]any
-	for _, o := range egress.Outlets(accounts, gm) {
-		h, ok := byURL[o.URL]
-		out = append(out, map[string]any{
-			"Name": o.Name, "URL": egress.Redacted(o.URL),
-			"OK": ok && h.OK, "Checked": ok, "Error": h.Error,
-		})
-	}
-	return out, nil
-}
-
-// egressData is the outlets page's data.
-//
-// 组：一个组一行 —— 名字、几条地址、那些地址（去掉凭据的）。
-func (w *WebUI) egressData(ctx context.Context) (map[string]any, error) {
-	groups, err := w.Store.ListProxyGroups(ctx)
-	if err != nil {
-		return nil, err
-	}
-	var groupRows []map[string]any
-	for _, g := range groups {
-		text := make([]string, 0, len(g.URLs))
-		for _, u := range g.URLs {
-			text = append(text, egress.Redacted(u))
-		}
-		groupRows = append(groupRows, map[string]any{
-			"Name":   g.Name,
-			"Global": g.Name == store.GlobalGroup,
-			"Count":  len(g.URLs),
-			// 地址摆在页面上：组里到底有哪些路，看一眼就知道，
-			// 不用点「改」才知道。
-			"Addrs": text,
-			"List":  jsonList(text),
-		})
-	}
-	out, err := w.egressRows(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return map[string]any{"Groups": groupRows, "Egress": out}, nil
-}
-
-// usagePage gives the usage page its data, with the range and the day
-// from the query.
-//
-// ?days=7 看七天，?day=2026-11-23 看那一天是哪些号在用。问的范围比留的
-// 多的那些天（账只留三十天），多出来的那些天是空的。
-func (w *WebUI) usagePage(r *http.Request) func(context.Context) (map[string]any, error) {
-	days := w.historyDays()
-	if v, err := strconv.Atoi(r.URL.Query().Get("days")); err == nil && v > 0 {
-		days = v
-	}
-	if keep := w.Cfg.Usage.HistoryDays; keep > 0 && days > keep {
-		days = keep
-	}
-	day := strings.TrimSpace(r.URL.Query().Get("day"))
-	return func(ctx context.Context) (map[string]any, error) {
-		return w.usageData(ctx, days, day)
-	}
-}
-
-// historyDays is how many days the chart shows by default.
-func (w *WebUI) historyDays() int {
-	days := w.Cfg.Usage.HistoryDays
-	if days <= 0 {
-		return 30
-	}
-	return days
 }
 
 // usedToday gives how much was used today, and how many accounts had a
@@ -884,117 +334,16 @@ func (w *WebUI) usedToday(ctx context.Context) (float64, int, error) {
 	return totals[0].Used, totals[0].Accounts, nil
 }
 
-// usageData is the usage page's data.
-func (w *WebUI) usageData(ctx context.Context, days int, day string) (map[string]any, error) {
-	snaps, err := w.Store.LatestUsageSnapshots(ctx)
-	if err != nil {
-		return nil, err
-	}
-	accounts, err := w.Store.ListAccounts(ctx)
-	if err != nil {
-		return nil, err
-	}
-	s := usage.Aggregate(snaps, accounts, time.Now())
-	// 每一行带着一条量表：剩下的还占发下来的多少。
-	//
-	// 剩下的那一栏是数，量表是那个数在整条里的位置：光看「剩 1200」
-	// 看不出这是满的还是要用完了。
-	rows := make([]map[string]any, 0, len(s.Accounts))
-	for _, a := range s.Accounts {
-		pct := 0.0
-		if a.Granted != nil && *a.Granted > 0 && a.Remaining != nil {
-			pct = *a.Remaining / *a.Granted * 100
-		}
-		bar := ""
-		switch {
-		case pct <= 0:
-			bar = "bad"
-		case pct < 20:
-			bar = "warn"
-		}
-		rows = append(rows, map[string]any{
-			"ID": a.ID, "Email": a.Email, "State": a.State,
-			"Granted": a.Granted, "Consumed": a.Consumed, "Remaining": a.Remaining,
-			"ExpiresAt": a.ExpiresAt, "Pct": pct, "Bar": bar,
-		})
-	}
-
-	// 三十天的账：一天一个点，图上拉成一条线。
-	now := time.Now()
-	to := store.DayKey(now)
-	from := store.DayKey(now.AddDate(0, 0, -(days - 1)))
-	totals, err := w.Store.UsageDailyTotals(ctx, from, to)
-	if err != nil {
-		return nil, err
-	}
-	chart := buildChart(totals, from, to)
-
-	// 今天用掉多少。
-	usedToday, todayAccounts := 0.0, 0
-	for _, t := range totals {
-		if t.Day == to {
-			usedToday = t.Used
-			todayAccounts = t.Accounts
-		}
-	}
-
-	// 选中的那一天：是哪些号在用。
-	var breakdown []map[string]any
-	if day != "" {
-		rows, err := w.Store.UsageDailyAccounts(ctx, day)
-		if err != nil {
-			return nil, err
-		}
-		names := map[string]string{}
-		for _, a := range accounts {
-			names[a.ID] = a.Email
-			if names[a.ID] == "" {
-				names[a.ID] = a.Name
-			}
-		}
-		for _, r := range rows {
-			breakdown = append(breakdown, map[string]any{
-				"ID": r.AccountID, "Name": names[r.AccountID], "Used": r.Used,
-			})
-		}
-	}
-
-	return map[string]any{
-		"Summary": s, "Rows": rows,
-		"Chart": chart, "Days": days, "Day": day,
-		"UsedToday": usedToday, "TodayAccounts": todayAccounts,
-		"Breakdown": breakdown,
-	}, nil
-}
-
-// loginData is the login page's data.
-func (w *WebUI) loginData(ctx context.Context) (map[string]any, error) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	for _, p := range w.pending {
-		// A sign-in that failed is not waiting for anybody any more. It
-		// is kept a while so that the page can say why it failed, and
-		// it must not be shown as one that is still going on.
-		if p.Err != "" {
-			continue
-		}
-		return map[string]any{"Pending": map[string]any{
-			"UserCode": p.UserCode, "URL": p.URL,
-		}}, nil
-	}
-	return map[string]any{"Pending": nil}, nil
-}
-
 // apiAccounts starts a sign-in, or lists the accounts.
 func (w *WebUI) apiAccounts(rw http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
-		d, err := w.accountsData(r.Context())
+		d, err := w.accountsView(r.Context())
 		if err != nil {
 			http.Error(rw, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		writeJSON(rw, map[string]any{"accounts": d["Accounts"]})
+		writeJSON(rw, d)
 	case http.MethodPost:
 		d, err := w.startLogin(r.Context())
 		if err != nil {
@@ -1007,12 +356,6 @@ func (w *WebUI) apiAccounts(rw http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// apiAccountsExport writes the accounts out as a JSON Lines file.
-//
-// 导出的那一份是明文：邮箱、密码、cookie、令牌都在里面。它就是一把能登
-// 进去的钥匙，得放在只有自己能读的地方。
-//
-// 给 ids 就只导那几个，不给就全导。
 func (w *WebUI) apiAccountsExport(rw http.ResponseWriter, r *http.Request) {
 	if w.Export == nil {
 		http.Error(rw, "这个网关没有导出", http.StatusNotImplemented)
@@ -1280,7 +623,7 @@ func (w *WebUI) apiUsageDay(rw http.ResponseWriter, r *http.Request) {
 
 // apiEgress gives the outlets and their health.
 func (w *WebUI) apiEgress(rw http.ResponseWriter, r *http.Request) {
-	d, err := w.egressData(r.Context())
+	d, err := w.egressView(r.Context())
 	if err != nil {
 		http.Error(rw, err.Error(), http.StatusInternalServerError)
 		return
@@ -1306,6 +649,10 @@ func (w *WebUI) apiProxyGroups(rw http.ResponseWriter, r *http.Request) {
 }
 
 // apiProxyGroupsList gives the groups.
+//
+// The addresses go out without their credentials: the credentials are a
+// secret, and the page has no use for them (it sends an address back
+// unchanged and the store keeps the one with the credentials in it).
 func (w *WebUI) apiProxyGroupsList(rw http.ResponseWriter, r *http.Request) {
 	groups, err := w.Store.ListProxyGroups(r.Context())
 	if err != nil {
@@ -1319,14 +666,18 @@ func (w *WebUI) apiProxyGroupsList(rw http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]map[string]any, 0, len(groups))
 	for _, g := range groups {
+		shown := make([]string, 0, len(g.URLs))
+		for _, u := range g.URLs {
+			shown = append(shown, egress.Redacted(u))
+		}
 		out = append(out, map[string]any{
-			"Name":     g.Name,
-			"Global":   g.Name == store.GlobalGroup,
-			"URLs":     g.URLs,
-			"Accounts": counts[g.Name],
+			"name":     g.Name,
+			"global":   g.Name == store.GlobalGroup,
+			"urls":     shown,
+			"accounts": counts[g.Name],
 		})
 	}
-	writeJSON(rw, map[string]any{"Groups": out})
+	writeJSON(rw, map[string]any{"groups": out})
 }
 
 // apiProxyGroupsSave makes a group or changes it.
@@ -1683,33 +1034,6 @@ func writeJSONStatus(rw http.ResponseWriter, status int, v any) {
 // 一行一个账号，八兆字节已经是很长的一份清单了。
 const maxImportBytes = 8 << 20
 
-// importData is the import page's data.
-func (w *WebUI) importData(ctx context.Context) (map[string]any, error) {
-	runs, err := w.Store.ListImportRuns(ctx, 10)
-	if err != nil {
-		return nil, err
-	}
-	views := make([]importRunView, 0, len(runs))
-	for _, r := range runs {
-		views = append(views, importRunView{ImportRun: r, Whole: wholeReason(r.Results)})
-	}
-	return map[string]any{
-		"Runs":         views,
-		"PasswordNote": w.PasswordNote,
-		"TextLines":    maxImportTextLines,
-	}, nil
-}
-
-// importRunView is one import run as the page shows it.
-//
-// 整趟没成的导入，成功和失败都是零：光看那两个数，看不出这一趟出了什
-// 么事，像是这一趟什么都没干。理由得摆在眼前。
-type importRunView struct {
-	store.ImportRun
-	// Whole is why the run failed as a whole, when it did.
-	Whole string
-}
-
 // wholeReason gives the reason a run failed as a whole.
 //
 // 整趟没成的时候，结果里有一行是整趟的（whole），它说的就是这一趟为什
@@ -1928,9 +1252,16 @@ func stageOf(err error) provision.Stage {
 
 // apiRelogin signs the accounts that are signed out in again.
 //
+// GET lists the accounts that have to be signed in again; POST does the
+// signing in.
+//
 // 理由要带回去：只说「失败 2」，人得自己去一个一个看是哪个账号、为什么。
 // 这一趟根本没跑的时候也要说，不能让它看着像「没什么要登的」。
 func (w *WebUI) apiRelogin(rw http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet {
+		w.apiReloginList(rw, r)
+		return
+	}
 	if w.Relogin == nil {
 		http.Error(rw, "这个网关没有重登", http.StatusNotImplemented)
 		return
@@ -1985,49 +1316,6 @@ func (w *WebUI) apiImportRun(rw http.ResponseWriter, r *http.Request) {
 		"results":     run.Results,
 		"finished_at": !run.FinishedAt.IsZero(),
 	})
-}
-
-// reloginData is the relogin page's data.
-//
-// Every account that needs a sign-in is listed. The ones that still have
-// a password can be signed in again right here; the ones that have no
-// password cannot (there is nothing to sign in with), so they are shown
-// too, with the way out: a sign-in on the login page.
-//
-// 要人登回去的是两类：站点明说不认这个号的（签出），和续签那条链断了
-// 的（刷新令牌的答案丢了，站点可能已经用掉了它）。后一种手里那份令牌
-// 也许还能用，但它终归要到期 —— 到期以后没有人能续它。
-func (w *WebUI) reloginData(ctx context.Context) (map[string]any, error) {
-	accounts, err := w.Store.ListAccounts(ctx)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]map[string]any, 0)
-	can := 0
-	for _, a := range accounts {
-		if !manager.NeedsLogin(a) {
-			continue
-		}
-		cipher, err := w.Store.Password(ctx, a.ID)
-		if err != nil {
-			return nil, err
-		}
-		cookie, err := w.Store.Cookie(ctx, a.ID)
-		if err != nil {
-			return nil, err
-		}
-		// 存着的密码和 cookie 是加密的，可它们也不该到页面上：这里只说
-		// 这个账号还能不能自己登回去。有 cookie 也算数：cookie 是会话，
-		// 它跳过密码那一步。
-		if cipher != "" || cookie != "" {
-			can++
-		}
-		out = append(out, map[string]any{
-			"ID": a.ID, "Name": a.Name, "Email": a.Email,
-			"Why": loginWhy(a), "Error": a.LastError, "Can": cipher != "" || cookie != "",
-		})
-	}
-	return map[string]any{"Accounts": out, "Can": can}, nil
 }
 
 // loginWhy says why the account has to be signed in again, in words a

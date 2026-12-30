@@ -1,0 +1,5 @@
+# 依赖和 TypeScript 的增量缓存
+node_modules/
+*.tsbuildinfo
+
+# 构建产物落在 ../internal/webui/dist（那里有 root 的 .gitignore 管着）

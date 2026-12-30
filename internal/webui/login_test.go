@@ -8,8 +8,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -521,48 +519,12 @@ func TestThePollDoesNotRaceWithAFailedSignIn(t *testing.T) {
 	wg.Wait()
 }
 
-// TestTheDeviceCodeIsNeverMarkup says the code the site gives is never
-// written as markup.
+// TestTheDeviceCodeIsNeverMarkup says the device code reaches the console
+// as JSON data, never as markup.
 //
-// 上游答上来的验证码和地址是给人看的，不是给浏览器执行的。Go 这边拼
-// 出来的每一段页面都是模板里的，脚本那边也不许有 innerHTML。
+// 上游答上来的验证码和地址是给人看的，不是给浏览器执行的。Go 这边把
+// 它们当字符串写进 JSON：页面按文字摆出来，不拼 HTML。
 func TestTheDeviceCodeIsNeverMarkup(t *testing.T) {
-	entries, err := os.ReadDir(".")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, e := range entries {
-		name := e.Name()
-		if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
-			continue
-		}
-		b, err := os.ReadFile(name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, bad := range []string{"innerHTML", "template.HTML"} {
-			if strings.Contains(string(b), bad) {
-				t.Errorf("%s has %s in it", name, bad)
-			}
-		}
-	}
-	js, err := os.ReadFile(filepath.Join("static", "app.js"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, bad := range []string{"innerHTML", `href="${`, "href='${"} {
-		if strings.Contains(string(js), bad) {
-			t.Errorf("static/app.js has %s in it", bad)
-		}
-	}
-}
-
-// TestTheLoginPageEscapesTheDeviceCode says the page shows the code as
-// text, and the address as an address.
-//
-// 验证码是上游给的，地址也是。一个 <script> 进去就是脚本，一个
-// javascript: 的地址进去就是点一下就跑。
-func TestTheLoginPageEscapesTheDeviceCode(t *testing.T) {
 	w, _ := newTestWebUI(t)
 	w.mu.Lock()
 	w.pending["pending_1"] = &pendingLogin{
@@ -572,19 +534,56 @@ func TestTheLoginPageEscapesTheDeviceCode(t *testing.T) {
 	}
 	w.mu.Unlock()
 
-	rec := httptest.NewRecorder()
-	w.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/login", nil))
+	rec := w.do(t, http.MethodGet, "/api/signins", "")
 	if rec.Code != 200 {
 		t.Fatalf("code = %d", rec.Code)
 	}
 	body := rec.Body.String()
 	if strings.Contains(body, "<script>alert") {
-		t.Fatalf("the code was written as markup: %s", body)
+		t.Fatalf("the code was written as raw markup: %s", body)
 	}
-	if strings.Contains(body, "javascript:alert") {
-		t.Fatalf("the address was written as a link: %s", body)
+	var out struct {
+		Pending *struct {
+			UserCode string `json:"user_code"`
+			URL      string `json:"url"`
+		} `json:"pending"`
 	}
-	if !strings.Contains(body, "&lt;script&gt;") {
-		t.Fatalf("the code is not escaped: %s", body)
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Pending == nil || out.Pending.UserCode != `<script>alert("x")</script>` {
+		t.Fatalf("pending = %+v, want the code as plain data", out.Pending)
+	}
+	if out.Pending.URL != "javascript:alert(1)" {
+		t.Fatalf("url = %q, want the address as plain data", out.Pending.URL)
+	}
+}
+
+// TestTheSignInListOnlySaysTheOneStillWaiting says a sign-in that failed
+// is not offered as one that is still waiting.
+//
+// 失败的那一次不再等谁了：它留在内存里一会儿，是为了让页面问得到为什么，
+// 不是为了让页面把它当成还在等的那个。
+func TestTheSignInListOnlySaysTheOneStillWaiting(t *testing.T) {
+	w, _ := newTestWebUI(t)
+	w.mu.Lock()
+	w.pending["pending_old"] = &pendingLogin{
+		ID: "pending_old", UserCode: "OLD", URL: "https://example.com/old",
+		Err: "the site refused the sign-in", FailedAt: time.Now(),
+	}
+	w.mu.Unlock()
+
+	rec := w.do(t, http.MethodGet, "/api/signins", "")
+	if rec.Code != 200 {
+		t.Fatalf("code = %d", rec.Code)
+	}
+	var out struct {
+		Pending any `json:"pending"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Pending != nil {
+		t.Fatalf("pending = %v, want nothing while the failed one is only kept for its reason", out.Pending)
 	}
 }

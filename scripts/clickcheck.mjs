@@ -9,7 +9,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 
 const chrome = 'C:/Program Files/Google/Chrome/Application/chrome.exe'
 const base = process.argv[2] || 'http://127.0.0.1:8793/accounts'
-const sel = process.argv[3] || 'button[data-checkin]'
+const sel = process.argv[3] || 'button[aria-label="给 主号 签到"]'
 const port = 9335
 
 const proc = spawn(chrome, [
@@ -63,7 +63,7 @@ await send('Runtime.enable')
 await send('Network.enable')
 await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false })
 await send('Page.navigate', { url: base })
-await sleep(1800)
+await sleep(3000)
 
 console.log('buttons:', await evaluate(`document.querySelectorAll('${sel}').length`))
 console.log('first visible:', await evaluate(`(() => {
@@ -81,11 +81,7 @@ await evaluate(`(() => {
   return true
 })()`)
 await sleep(2500)
-console.log('status text:', await evaluate(`document.getElementById('status') ? document.getElementById('status').textContent : '(no status box)'`))
-console.log('checked cell:', await evaluate(`(() => {
-  const c = document.querySelector('[data-checked-cell]')
-  return c ? c.textContent.trim() : '(no cell)'
-})()`))
+console.log('status text:', await evaluate(`[].map.call(document.querySelectorAll('[role="status"]'), e => e.textContent).join(' | ')`))
 console.log('button state:', await evaluate(`(() => {
   const b = document.querySelector('${sel}')
   if (!b) return 'gone'

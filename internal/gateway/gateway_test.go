@@ -839,15 +839,35 @@ func TestTheCookieIsAccepted(t *testing.T) {
 	}
 }
 
+// pageStub answers page paths the way the console does: the single-page
+// app's index.html for every route, and its built assets for /assets/.
+//
+// 页面里没有秘密：一个空壳和一句脚本引用。
+func pageStub() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/assets/") {
+			w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+			w.Write([]byte(`console.log("app")`))
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-cache")
+		w.Write([]byte(`<!doctype html><html><body><div id="root"></div>` +
+			`<script type="module" src="/assets/app.js"></script></body></html>`))
+	})
+}
+
 // TestTheSignInPageIsReachableWithoutASession says the page that signs
 // the browser in does not need a session.
 //
-// 没有会话的人正要来这里登录。
+// 登录页现在是单页应用的一条路由（/signin）：没有会话的人正要来这里
+// 登录，所以它得在两扇门的前面。
 func TestTheSignInPageIsReachableWithoutASession(t *testing.T) {
 	h := newHarness(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`{}`))
 	})
 	h.gw.Cfg.Server.APIKeys = []string{"sk-1"}
+	h.gw.WebUI = pageStub()
 	req := httptest.NewRequest(http.MethodGet, "/signin", nil)
 	w := httptest.NewRecorder()
 	h.gw.ServeHTTP(w, req)
@@ -857,55 +877,35 @@ func TestTheSignInPageIsReachableWithoutASession(t *testing.T) {
 	if ct := w.Header().Get("Content-Type"); !strings.Contains(ct, "text/html") {
 		t.Fatalf("content type = %q", ct)
 	}
-	if !strings.Contains(w.Body.String(), `<form`) {
-		t.Fatalf("body = %s", w.Body.String())
+	if !strings.Contains(w.Body.String(), `<div id="root">`) {
+		t.Fatalf("body = %s, want the app's shell", w.Body.String())
 	}
-	// 页面不回显 key，也不该被缓存
+	// 页面不回显 key
 	if strings.Contains(w.Body.String(), "sk-1") {
 		t.Fatalf("the key is in the page: %s", w.Body.String())
 	}
-	if cc := w.Header().Get("Cache-Control"); !strings.Contains(cc, "no-store") {
-		t.Fatalf("cache control = %q", cc)
-	}
 }
 
-// TestTheIconSheetIsServedWithoutASession says the login page can have
-// its icon.
+// TestTheBuiltAssetsAreServedWithoutASession says the scripts the page
+// asks for are reachable before a session exists.
 //
-// 登录页上那个主题按钮用的是管理页那一张图标雪碧（/static/icons.svg）。
-// 登录页还没有会话，所以那张图得在两扇门的前面就能拿到：不然按下去
-// 回来的是登录页自己，那个按钮就成了空的。
-func TestTheIconSheetIsServedWithoutASession(t *testing.T) {
+// 页面要等脚本才画得出来，拿脚本的时候还没有会话：脚本要是走那两扇门，
+// 回来的是 401，页面就是一张白纸。
+func TestTheBuiltAssetsAreServedWithoutASession(t *testing.T) {
 	h := newHarness(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`{}`))
 	})
 	h.gw.Cfg.Server.APIKeys = []string{"sk-1"}
-	h.gw.WebUI = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/static/icons.svg" {
-			http.NotFound(w, r)
-			return
-		}
-		w.Header().Set("Content-Type", "image/svg+xml")
-		w.Write([]byte(`<svg><symbol id="sun-moon"/></svg>`))
-	})
+	h.gw.WebUI = pageStub()
 
-	// 登录页指着这张图。
-	req := httptest.NewRequest(http.MethodGet, "/signin", nil)
+	req := httptest.NewRequest(http.MethodGet, "/assets/app.js", nil)
 	w := httptest.NewRecorder()
-	h.gw.ServeHTTP(w, req)
-	if !strings.Contains(w.Body.String(), `/static/icons.svg#`) {
-		t.Fatalf("the sign-in page does not use the icon sheet: %s", w.Body.String())
-	}
-
-	// 没有会话也要拿得到这张图。
-	req = httptest.NewRequest(http.MethodGet, "/static/icons.svg", nil)
-	w = httptest.NewRecorder()
 	h.gw.ServeHTTP(w, req)
 	if w.Code != 200 {
 		t.Fatalf("code = %d, body = %s", w.Code, w.Body.String())
 	}
-	if !strings.Contains(w.Body.String(), "<symbol") {
-		t.Fatalf("body = %s", w.Body.String())
+	if ct := w.Header().Get("Content-Type"); !strings.Contains(ct, "javascript") {
+		t.Fatalf("content type = %q", ct)
 	}
 }
 
@@ -1043,23 +1043,27 @@ func TestTheCookieIsOnlyForTheBrowser(t *testing.T) {
 	}
 }
 
-// TestAPageWithoutASessionGivesTheSignInPage says a browser that opens
-// a page is given the sign-in page.
+// TestAPageWithoutASessionIsGivenTheApp says a browser that opens a page
+// is given the single-page app, not a JSON refusal.
 //
-// 浏览器打开的是页面，给它一段 JSON 等于什么也做不了。
-func TestAPageWithoutASessionGivesTheSignInPage(t *testing.T) {
+// 浏览器打开的是页面，给它一段 JSON 等于什么也做不了。页面自己会去
+// 问数据；数据那边没会话就回 401，页面上摆出登录卡片。
+func TestAPageWithoutASessionIsGivenTheApp(t *testing.T) {
 	h := newHarness(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`{}`))
 	})
 	h.gw.Cfg.Server.APIKeys = []string{"sk-1"}
-	req := httptest.NewRequest(http.MethodGet, "/", nil)
-	w := httptest.NewRecorder()
-	h.gw.ServeHTTP(w, req)
-	if ct := w.Header().Get("Content-Type"); !strings.Contains(ct, "text/html") {
-		t.Fatalf("content type = %q, body = %s", ct, w.Body.String())
-	}
-	if !strings.Contains(w.Body.String(), `<form`) {
-		t.Fatalf("body = %s", w.Body.String())
+	h.gw.WebUI = pageStub()
+	for _, path := range []string{"/", "/accounts", "/usage"} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		w := httptest.NewRecorder()
+		h.gw.ServeHTTP(w, req)
+		if ct := w.Header().Get("Content-Type"); !strings.Contains(ct, "text/html") {
+			t.Fatalf("%s: content type = %q, body = %s", path, ct, w.Body.String())
+		}
+		if !strings.Contains(w.Body.String(), `<div id="root">`) {
+			t.Fatalf("%s: body = %s, want the app's shell", path, w.Body.String())
+		}
 	}
 }
 

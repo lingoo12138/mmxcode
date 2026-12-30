@@ -124,15 +124,14 @@ func TestARevokedKeyIsRefused(t *testing.T) {
 	}
 }
 
-// TestTheKeysPage says there is a page to ask for keys on.
+// TestTheKeysPage says the keys list is served: the page is drawn from it.
 func TestTheKeysPage(t *testing.T) {
 	w, _ := newTestWebUI(t)
-	rec := httptest.NewRecorder()
-	w.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/keys", nil))
+	rec := w.do(t, http.MethodGet, "/api/keys", "")
 	if rec.Code != 200 {
 		t.Fatalf("code = %d, body = %s", rec.Code, rec.Body.String())
 	}
-	if !strings.Contains(rec.Body.String(), "密钥") {
+	if !strings.Contains(rec.Body.String(), `"keys"`) {
 		t.Fatalf("body = %s", rec.Body.String())
 	}
 }

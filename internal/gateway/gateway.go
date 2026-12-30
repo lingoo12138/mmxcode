@@ -468,22 +468,27 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte("ok\n"))
 		return
 	case "/signin":
-		// 登录页不用会话：没有会话的人正要来这里登录。
-		s.signInPage(w, r, http.StatusOK, "")
+		// 登录页现在是后台那个单页应用的一条路由（/signin）：它不用会话，
+		// 没有会话的人正要来这里登录。页面里没有秘密，秘密在它的数据里
+		// —— 数据那几扇门还是拦着。
+		if s.WebUI != nil {
+			s.WebUI.ServeHTTP(w, r)
+			return
+		}
+		writeError(w, protocolOf(r.URL.Path), http.StatusNotFound, "no console")
 		return
 	case "/api/session":
 		// 发 cookie 和销 cookie 都不用会话。
 		s.session(w, r)
 		return
 	}
-	// 静态的东西不进那两扇门。
+	// 页面本身不进那两扇门。
 	//
-	// 登录页要摆一个主题按钮，那个图标是管理页那一张雪碧里的
-	// （/static/icons.svg）。登录页还没有会话，它要是也走那两扇门，
-	// 拿回来的不是这张图，是登录页自己。
-	//
-	// 那张雪碧里没有秘密：几根描边的路径而已。样式表和脚本也一样。
-	if s.WebUI != nil && strings.HasPrefix(r.URL.Path, "/static/") &&
+	// 后台是一个单页应用：页面路由在它自己那边（/accounts、/usage、……），
+	// Go 对任何不是 /api/ 也不是 /v1/ 的路径都回 index.html。页面里没有
+	// 秘密 —— 数据它自己去问；没会话的时候问回来 401，页面上就摆出登录
+	// 卡片。样式表、脚本、图标也一样：拿它们的时候还没有会话。
+	if s.WebUI != nil && !isAPIPath(r.URL.Path) && !isChatPath(r.URL.Path) &&
 		(r.Method == http.MethodGet || r.Method == http.MethodHead) {
 		s.WebUI.ServeHTTP(w, r)
 		return
@@ -495,12 +500,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		gate = s.authChat
 	}
 	if !gate(r) {
-		if isAPIPath(r.URL.Path) {
-			writeError(w, protocolOf(r.URL.Path), http.StatusUnauthorized, "the key was refused")
-			return
-		}
-		// 浏览器来的是页面：给它登录页，不是一段 JSON。
-		s.signInPage(w, r, http.StatusOK, "")
+		writeError(w, protocolOf(r.URL.Path), http.StatusUnauthorized, "the key was refused")
 		return
 	}
 	switch r.URL.Path {
