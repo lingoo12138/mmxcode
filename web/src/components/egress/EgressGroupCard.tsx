@@ -15,9 +15,9 @@ export function EgressGroupCard({
 }) {
   const first = group.addrs[0];
   return (
-    <li className="px-4 py-3">
+    <li className="px-5 py-3.5 transition-colors hover:bg-accent/30">
       <div className="flex items-center gap-2">
-        <span className="text-[13px] font-semibold">{group.name}</span>
+        <span className="text-[13px] font-semibold tracking-tight">{group.name}</span>
         {group.global ? <Pill tone="info">全局默认</Pill> : null}
         <span className="text-[12px] text-muted-foreground">{group.count} 条</span>
         {group.accounts > 0 ? (

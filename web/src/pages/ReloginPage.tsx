@@ -72,9 +72,11 @@ export function ReloginPage() {
       initial={{ opacity: 0, y: 6 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.18, ease: "easeOut" }}
-      className="flex flex-col gap-3"
+      className="flex flex-col gap-4"
     >
       <PageHeader
+        eyebrow="号池"
+        title="重登"
         lead="断了的账号。断了有两种：站点明说不认这个号，和续签那条链断了（刷新令牌的答案丢了，站点可能已经用掉了它）。存着密码的可以在这里登回去；没存密码的得自己登一次。"
         actions={
           <>

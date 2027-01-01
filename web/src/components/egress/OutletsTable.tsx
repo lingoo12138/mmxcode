@@ -39,10 +39,10 @@ export function OutletsTable({
           <table className="w-full text-left">
             <caption className="sr-only">现在有人在走的出口地址</caption>
             <thead>
-              <tr className="border-t border-border/60 text-[12px] text-muted-foreground">
-                <th scope="col" className="px-4 py-2 font-medium">从哪来</th>
-                <th scope="col" className="px-4 py-2 font-medium">地址</th>
-                <th scope="col" className="px-4 py-2 font-medium">健康</th>
+              <tr className="border-t border-border/60 text-[11px] uppercase tracking-[0.08em] text-muted-foreground">
+                <th scope="col" className="px-4 py-3 font-semibold">从哪来</th>
+                <th scope="col" className="px-4 py-3 font-semibold">地址</th>
+                <th scope="col" className="px-4 py-3 font-semibold">健康</th>
                 <th scope="col" className="px-4 py-2 text-right font-medium">
                   <span className="sr-only">操作</span>
                 </th>
@@ -50,12 +50,12 @@ export function OutletsTable({
             </thead>
             <tbody>
               {outlets.map((o) => (
-                <tr key={o.name + o.url} className="border-t border-border/60">
-                  <td className="whitespace-nowrap px-4 py-2.5 text-[13px]">{o.name}</td>
-                  <td className="max-w-[240px] truncate px-4 py-2.5 font-mono text-[11px] text-muted-foreground" title={o.url}>
+                <tr key={o.name + o.url} className="border-t border-border/60 transition-colors hover:bg-accent/50">
+                  <td className="whitespace-nowrap px-4 py-3 text-[13px]">{o.name}</td>
+                  <td className="max-w-[240px] truncate px-4 py-3 font-mono text-[11px] text-muted-foreground" title={o.url}>
                     {o.url}
                   </td>
-                  <td className="px-4 py-2.5">
+                  <td className="px-4 py-3">
                     {o.ok ? (
                       <Pill tone="good">可用</Pill>
                     ) : o.checked ? (
@@ -69,7 +69,7 @@ export function OutletsTable({
                       <Pill tone="muted">未检查</Pill>
                     )}
                   </td>
-                  <td className="whitespace-nowrap px-4 py-2.5 text-right">
+                  <td className="whitespace-nowrap px-4 py-3 text-right">
                     <Button
                       size="sm"
                       variant="outline"

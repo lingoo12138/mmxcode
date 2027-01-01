@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
 import { SignInCard } from "@/components/auth/SignInCard";
 import { AppShell } from "@/components/layout/AppShell";
+import { Aurora } from "@/components/layout/Aurora";
 import { AccountsPage } from "@/pages/AccountsPage";
 import { EgressPage } from "@/pages/EgressPage";
 import { ImportPage } from "@/pages/ImportPage";
@@ -32,13 +33,16 @@ export default function App() {
 
   if (needKey) {
     return (
-      <div className="grid min-h-screen place-items-center px-4 py-10">
-        <SignInCard
-          onSignedIn={() => {
-            setNeedKey(false);
-            void qc.invalidateQueries();
-          }}
-        />
+      <div className="relative grid min-h-screen place-items-center px-4 py-10">
+        <Aurora />
+        <div className="relative z-10 w-full max-w-md">
+          <SignInCard
+            onSignedIn={() => {
+              setNeedKey(false);
+              void qc.invalidateQueries();
+            }}
+          />
+        </div>
       </div>
     );
   }

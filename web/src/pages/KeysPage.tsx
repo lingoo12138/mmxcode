@@ -76,9 +76,11 @@ export function KeysPage() {
       initial={{ opacity: 0, y: 6 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.18, ease: "easeOut" }}
-      className="flex flex-col gap-3"
+      className="flex flex-col gap-4"
     >
       <PageHeader
+        eyebrow="访问"
+        title="密钥"
         lead={
           <>
             聊天用的 key 在这里申请。申请出来的那一把只在这一页出现一次：抄走收好，之后就再也拿不出来了（库里存的是它的哈希，不是它）。
@@ -88,18 +90,19 @@ export function KeysPage() {
 
       <Panel>
         <PanelHead icon={KeyRound} title="申请一把" />
-        <form onSubmit={create} className="flex flex-col gap-2 px-4 pb-4">
+        <form onSubmit={create} className="flex flex-col gap-2 px-5 pb-5">
           <div className="flex flex-col gap-1.5">
-            <Label htmlFor="key-name">这把 key 给谁用</Label>
+            <Label htmlFor="key-name" className="text-[12px] text-muted-foreground">这把 key 给谁用</Label>
             <div className="flex max-w-lg gap-2">
               <Input
                 id="key-name"
+                className="h-9"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="比如：我的笔记本"
                 autoComplete="off"
               />
-              <Button type="submit" disabled={creating} className="shrink-0">
+              <Button type="submit" disabled={creating} className="h-9 shrink-0">
                 {creating ? <Spinner /> : <Plus className="h-4 w-4" />}
                 <span>申请一把</span>
               </Button>
@@ -113,16 +116,16 @@ export function KeysPage() {
           initial={{ opacity: 0, y: 6 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.18 }}
-          className="rounded-xl bg-good-soft p-4 text-good"
+          className="rounded-2xl bg-good-soft p-5 text-good shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--good)_22%,transparent)]"
           role="status"
         >
-          <h2 className="text-[13px] font-semibold">这一把 key 就是它了，抄走收好</h2>
+          <h2 className="text-[14px] font-semibold">这一把 key 就是它了，抄走收好</h2>
           <p className="mt-1 text-[12px] leading-5">
             页面一刷新它就没了。库里只留着它的哈希，谁都拿不回原文。
           </p>
-          <div className="mt-3 flex items-center gap-2">
+          <div className="mt-3.5 flex items-center gap-2">
             <code
-              className="min-w-0 flex-1 select-all break-all rounded-lg bg-card px-3 py-2 font-mono text-[12px] text-foreground shadow-[var(--shadow-card)]"
+              className="min-w-0 flex-1 select-all break-all rounded-xl bg-card px-3.5 py-2.5 font-mono text-[12px] text-foreground shadow-[var(--shadow-card)]"
               tabIndex={0}
             >
               {fresh.key}

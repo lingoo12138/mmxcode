@@ -53,9 +53,11 @@ export function EgressPage() {
       initial={{ opacity: 0, y: 6 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.18, ease: "easeOut" }}
-      className="flex flex-col gap-3"
+      className="flex flex-col gap-4"
     >
       <PageHeader
+        eyebrow="网络"
+        title="出口"
         lead="账号从哪出去。组里第一个地址是主路，后面的都是备路。"
         actions={
           <Button size="sm" onClick={openNew}>
@@ -65,7 +67,7 @@ export function EgressPage() {
         }
       />
 
-      <div className="grid grid-cols-1 gap-2 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <Panel>
           <PanelHead icon={Globe} title="组" right="一个组一条出口" />
           {data.groups.length === 0 ? (

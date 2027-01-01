@@ -135,9 +135,11 @@ export function ImportPage() {
       initial={{ opacity: 0, y: 6 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.18, ease: "easeOut" }}
-      className="flex flex-col gap-3"
+      className="flex flex-col gap-4"
     >
       <PageHeader
+        eyebrow="号池"
+        title="导入"
         lead={
           <>
             批量导入：清单每行一个账号。老写法是 <code className="rounded bg-muted px-1 py-0.5 font-mono text-[11px]">邮箱|密码</code>
@@ -149,13 +151,13 @@ export function ImportPage() {
         }
       />
       {data.password_note ? (
-        <p className="rounded-xl bg-warn-soft px-3 py-2 text-[12px] leading-5 text-warn">{data.password_note}</p>
+        <p className="rounded-2xl bg-warn-soft px-4 py-3 text-[12px] leading-5 text-warn shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--warn)_20%,transparent)]">{data.password_note}</p>
       ) : null}
 
       <ImportUploader textLines={data.text_lines} busy={busy} onFile={(f) => void startFile(f)} onText={(t) => void startText(t)} />
 
       {status ? (
-        <Panel className="px-4 py-3">
+        <Panel className="px-5 py-4">
           <div className="flex items-center gap-3">
             <span className="min-w-0 flex-1 text-[12px] leading-5" role="status" aria-live="polite">
               {status}

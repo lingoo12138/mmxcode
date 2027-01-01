@@ -33,8 +33,8 @@ function AccountRow({ a }: { a: UsageSummary["accounts"][number] }) {
   const pctValue = granted > 0 ? (remaining / granted) * 100 : 0;
   const bar = pctValue <= 0 ? "bad" : pctValue < 20 ? "warn" : "";
   return (
-    <tr className="border-t border-border/60">
-      <td className="px-4 py-2.5 text-[13px]">
+    <tr className="border-t border-border/60 transition-colors hover:bg-accent/50">
+      <td className="px-4 py-3 text-[13px]">
         {a.email || a.id}
         {a.state === "expired" ? (
           <Pill tone="muted" className="ml-2">
@@ -48,15 +48,15 @@ function AccountRow({ a }: { a: UsageSummary["accounts"][number] }) {
         </td>
       ) : (
         <>
-          <td className="num px-4 py-2.5 text-right text-[13px]">{credit(remaining)}</td>
-          <td className="px-4 py-2.5">
+          <td className="num px-4 py-3 text-right text-[13px]">{credit(remaining)}</td>
+          <td className="px-4 py-3">
             <CreditMeter hasAmounts granted={granted} remaining={remaining} pctValue={pctValue} bar={bar} />
           </td>
-          <td className="num px-4 py-2.5 text-right text-[13px]">{credit(granted)}</td>
-          <td className="num px-4 py-2.5 text-right text-[13px]">{credit(consumed)}</td>
+          <td className="num px-4 py-3 text-right text-[13px]">{credit(granted)}</td>
+          <td className="num px-4 py-3 text-right text-[13px]">{credit(consumed)}</td>
         </>
       )}
-      <td className="whitespace-nowrap px-4 py-2.5 text-[12px] text-muted-foreground">{dateOnly(a.expires_at)}</td>
+      <td className="whitespace-nowrap px-4 py-3 text-[12px] text-muted-foreground">{dateOnly(a.expires_at)}</td>
     </tr>
   );
 }
@@ -117,9 +117,11 @@ export function UsagePage() {
       initial={{ opacity: 0, y: 6 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.18, ease: "easeOut" }}
-      className="flex flex-col gap-3"
+      className="flex flex-col gap-4"
     >
       <PageHeader
+        eyebrow="账本"
+        title="用量"
         lead="每个账号的积分。页面上是上一次读数时的数，按一下就是现在读一遍。"
         actions={
           <>
@@ -136,7 +138,7 @@ export function UsagePage() {
         }
       />
 
-      <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <StatCard
           label="总发放"
           icon={Coins}
@@ -176,7 +178,7 @@ export function UsagePage() {
           icon={ChartLine}
           title={`最近 ${daysQ.data?.days ?? days} 天的消耗`}
           right={
-            <div className="inline-flex items-center rounded-lg bg-muted p-0.5" role="group" aria-label="看多少天">
+            <div className="inline-flex items-center rounded-full bg-muted p-0.5" role="group" aria-label="看多少天">
               {[7, 30].map((n) => (
                 <button
                   key={n}
@@ -187,7 +189,7 @@ export function UsagePage() {
                   }}
                   aria-pressed={days === n}
                   className={cn(
-                    "rounded-md px-2.5 py-1 text-[12px] font-medium transition-colors",
+                    "rounded-full px-3 py-1 text-[12px] font-medium transition-colors",
                     days === n
                       ? "bg-card text-foreground shadow-[var(--shadow-card)]"
                       : "text-muted-foreground hover:text-foreground",
@@ -199,9 +201,9 @@ export function UsagePage() {
             </div>
           }
         />
-        <div className="px-3 pb-3">
+        <div className="px-4 pb-4">
           {daysQ.isLoading ? (
-            <div className="flex h-[220px] items-center justify-center">
+            <div className="flex h-[260px] items-center justify-center">
               <Spinner className="h-5 w-5 text-muted-foreground" />
             </div>
           ) : daysQ.isError ? (
@@ -315,17 +317,17 @@ export function UsagePage() {
         ) : null}
       </div>
 
-      <div className="surface overflow-x-auto rounded-xl">
+      <div className="surface overflow-x-auto rounded-2xl">
         <table className="w-full text-left">
           <caption className="sr-only">每个账号的积分</caption>
           <thead>
-            <tr className="text-[12px] text-muted-foreground">
-              <th scope="col" className="px-4 py-2.5 font-medium">账号</th>
-              <th scope="col" className="px-4 py-2.5 text-right font-medium">剩余</th>
-              <th scope="col" className="px-4 py-2.5 font-medium">还剩多少</th>
-              <th scope="col" className="px-4 py-2.5 text-right font-medium">总积分</th>
-              <th scope="col" className="px-4 py-2.5 text-right font-medium">消耗</th>
-              <th scope="col" className="px-4 py-2.5 font-medium">过期</th>
+            <tr className="text-[11px] uppercase tracking-[0.08em] text-muted-foreground">
+              <th scope="col" className="px-4 py-3 font-semibold">账号</th>
+              <th scope="col" className="px-4 py-3 text-right font-semibold">剩余</th>
+              <th scope="col" className="px-4 py-3 font-semibold">还剩多少</th>
+              <th scope="col" className="px-4 py-3 text-right font-semibold">总积分</th>
+              <th scope="col" className="px-4 py-3 text-right font-semibold">消耗</th>
+              <th scope="col" className="px-4 py-3 font-semibold">过期</th>
             </tr>
           </thead>
           <tbody>

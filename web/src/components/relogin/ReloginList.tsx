@@ -23,11 +23,11 @@ export function ReloginList({
       <table className="w-full text-left">
         <caption className="sr-only">要登回去的账号，和它们断的原因</caption>
         <thead>
-          <tr className="border-t border-border/60 text-[12px] text-muted-foreground">
-            <th scope="col" className="px-4 py-2.5 font-medium">账号</th>
-            <th scope="col" className="px-4 py-2.5 font-medium">邮箱</th>
-            <th scope="col" className="px-4 py-2.5 font-medium">断了</th>
-            <th scope="col" className="px-4 py-2.5 text-right font-medium">
+          <tr className="border-t border-border/60 text-[11px] uppercase tracking-[0.08em] text-muted-foreground">
+            <th scope="col" className="px-4 py-3 font-semibold">账号</th>
+            <th scope="col" className="px-4 py-3 font-semibold">邮箱</th>
+            <th scope="col" className="px-4 py-3 font-semibold">断了</th>
+            <th scope="col" className="px-4 py-3 text-right font-medium">
               <span className="sr-only">操作</span>
             </th>
           </tr>
@@ -36,8 +36,8 @@ export function ReloginList({
           {accounts.map((a) => {
             const label = a.name || a.email || a.id;
             return (
-              <tr key={a.id} className="border-t border-border/60 align-top">
-                <td className="whitespace-nowrap px-4 py-2.5">
+              <tr key={a.id} className="border-t border-border/60 align-top transition-colors hover:bg-accent/50">
+                <td className="whitespace-nowrap px-4 py-3">
                   <span className="block text-[13px] font-medium">{a.name || "—"}</span>
                   {a.error ? (
                     <span className="mt-1 block max-w-[420px] break-all text-[11px] leading-4 text-bad" title={a.error}>
@@ -45,11 +45,11 @@ export function ReloginList({
                     </span>
                   ) : null}
                 </td>
-                <td className="break-all px-4 py-2.5 text-[12px] text-muted-foreground">{a.email || "没有邮箱"}</td>
-                <td className="whitespace-nowrap px-4 py-2.5">
+                <td className="break-all px-4 py-3 text-[12px] text-muted-foreground">{a.email || "没有邮箱"}</td>
+                <td className="whitespace-nowrap px-4 py-3">
                   <Pill tone={a.why === "已登出" ? "warn" : "bad"}>{a.why}</Pill>
                 </td>
-                <td className="whitespace-nowrap px-4 py-2.5 text-right">
+                <td className="whitespace-nowrap px-4 py-3 text-right">
                   {a.can ? (
                     <Button
                       size="sm"

@@ -89,16 +89,20 @@ export function LoginPage() {
       initial={{ opacity: 0, y: 6 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.18, ease: "easeOut" }}
-      className="flex flex-col gap-3"
+      className="flex flex-col gap-4"
     >
-      <PageHeader lead="拿一个 mcode 账号登进网关。登进来的账号就是网关后面站着的人。" />
+      <PageHeader
+        eyebrow="号池"
+        title="登录新账号"
+        lead="拿一个 mcode 账号登进网关。登进来的账号就是网关后面站着的人。"
+      />
 
       {pending ? (
         <PendingSignIn pending={pending} waiting />
       ) : (
         <Panel>
           <PanelHead icon={LogIn} title="登一个账号" />
-          <div className="flex flex-wrap items-center gap-3 px-4 pb-4">
+          <div className="flex flex-wrap items-center gap-3 px-5 pb-5">
             <Button onClick={() => void start()} disabled={starting}>
               {starting ? <Spinner /> : <LogIn className="h-4 w-4" />}
               <span>{starting ? "正在要验证码…" : "开始登录"}</span>

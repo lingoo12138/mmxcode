@@ -5,7 +5,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sh
 import { Sidebar, SidebarNav } from "@/components/layout/Sidebar";
 import { Topbar } from "@/components/layout/Topbar";
 import { CommandPalette } from "@/components/layout/CommandPalette";
-import { titleFor } from "@/components/layout/nav";
+import { Aurora } from "@/components/layout/Aurora";
 import { useOverview } from "@/lib/queries";
 import { signOut } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -60,7 +60,8 @@ export function AppShell() {
   }
 
   return (
-    <div className="min-h-screen">
+    <div className="relative min-h-screen">
+      <Aurora />
       <Sidebar collapsed={collapsed} onToggle={toggleSide} />
 
       <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
@@ -68,7 +69,16 @@ export function AppShell() {
           <SheetHeader className="sr-only">
             <SheetTitle>导航</SheetTitle>
           </SheetHeader>
-          <div className="flex h-full flex-col pt-3">
+          <div className="flex h-full flex-col">
+            <div className="flex h-16 items-center gap-3 px-4">
+              <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-[linear-gradient(135deg,var(--brand),var(--brand-2))] text-[13px] font-bold text-white shadow-[0_6px_18px_-6px_var(--brand-glow-strong),inset_0_1px_0_rgba(255,255,255,0.25)]">
+                mx
+              </span>
+              <span className="flex flex-col leading-tight">
+                <span className="text-[14px] font-semibold tracking-tight text-rail-text-hi">mmxcode</span>
+                <span className="text-[10px] uppercase tracking-[0.16em] text-rail-text/70">控制台</span>
+              </span>
+            </div>
             <SidebarNav onNavigate={() => setMobileOpen(false)} />
           </div>
         </SheetContent>
@@ -76,20 +86,21 @@ export function AppShell() {
 
       <div
         className={cn(
-          "min-h-screen transition-[padding] duration-200 ease-out",
-          collapsed ? "md:pl-14" : "md:pl-52",
+          "relative min-h-screen transition-[padding] duration-200 ease-out",
+          collapsed ? "md:pl-14" : "md:pl-56",
         )}
       >
         <Topbar
-          title={titleFor(location.pathname)}
           busy={fetching + mutating > 0}
           hasKeys={!!overview?.has_keys}
           onOpenPalette={() => setPaletteOpen(true)}
           onOpenMobileNav={() => setMobileOpen(true)}
           onSignOut={handleSignOut}
         />
-        <main className="mx-auto w-full max-w-[1440px] px-4 py-5 md:px-6">
-          <Outlet />
+        <main className="mx-auto w-full max-w-[1500px] px-4 py-6 md:px-7 md:py-7">
+          <div key={location.pathname} className="page-in">
+            <Outlet />
+          </div>
         </main>
       </div>
 

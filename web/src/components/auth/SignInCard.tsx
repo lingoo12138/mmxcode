@@ -56,12 +56,12 @@ export function SignInCard({ onSignedIn }: { onSignedIn?: () => void }) {
   }
 
   return (
-    <div className="glass-pop w-full max-w-sm rounded-2xl p-6">
-      <div className="mb-5 flex flex-col items-center gap-2 text-center">
-        <span className="grid h-10 w-10 place-items-center rounded-xl bg-primary text-[14px] font-bold text-primary-foreground shadow-sm">
+    <div className="glass-pop w-full max-w-md rounded-3xl p-7 md:p-8">
+      <div className="mb-6 flex flex-col items-center gap-2.5 text-center">
+        <span className="grid h-12 w-12 place-items-center rounded-2xl bg-[linear-gradient(135deg,var(--brand),var(--brand-2))] text-[15px] font-bold text-white shadow-[0_10px_28px_-8px_var(--brand-glow-strong),inset_0_1px_0_rgba(255,255,255,0.3)]">
           mx
         </span>
-        <h1 className="text-[17px] font-semibold tracking-tight">mmxcode 后台</h1>
+        <h1 className="mt-1 text-[22px] font-semibold tracking-[-0.03em]">mmxcode 后台</h1>
         <p className="flex items-center gap-1.5 text-[13px] text-muted-foreground">
           <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
           这个网关要一把 API key
@@ -83,6 +83,7 @@ export function SignInCard({ onSignedIn }: { onSignedIn?: () => void }) {
                     autoFocus
                     placeholder="API key"
                     aria-invalid={!!error}
+                    className="h-10 text-[13px]"
                   />
                 </FormControl>
                 <FormMessage />
@@ -94,13 +95,13 @@ export function SignInCard({ onSignedIn }: { onSignedIn?: () => void }) {
               {error}
             </p>
           ) : null}
-          <Button type="submit" disabled={busy} className="w-full">
+          <Button type="submit" disabled={busy} className="h-10 w-full">
             {busy ? <Spinner /> : <LogIn className="h-4 w-4" />}
             {busy ? "正在进……" : "进入"}
           </Button>
         </form>
       </Form>
-      <p className="mt-4 text-center text-[11px] leading-4 text-muted-foreground">
+      <p className="mt-5 text-center text-[11px] leading-4 text-muted-foreground">
         密钥只用来换一张浏览器里的票，不回显、不存本地。
       </p>
     </div>

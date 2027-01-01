@@ -39,7 +39,7 @@ export function CreditMeter({
         {remaining.toFixed(2)} <span className="text-muted-foreground">/ {Math.round(granted)}</span>
       </span>
       <span className="flex items-center gap-1.5">
-        <span className="h-1.5 w-16 overflow-hidden rounded-full bg-muted" aria-hidden="true">
+        <span className="h-1.5 w-20 overflow-hidden rounded-full bg-muted" aria-hidden="true">
           <span
             className={cn("block h-full rounded-full transition-[width] duration-500 ease-out", barColor(bar))}
             style={{ width: `${w}%` }}
@@ -71,7 +71,7 @@ function SortHead({
   return (
     <th
       scope="col"
-      className={cn("px-3 py-2.5 text-left text-[12px] font-medium text-muted-foreground", numeric && "text-right", className)}
+      className={cn("px-3 py-3 text-left text-[11px] font-semibold uppercase tracking-[0.08em] text-muted-foreground", numeric && "text-right", className)}
       aria-sort={active ? (sort?.dir === 1 ? "ascending" : "descending") : "none"}
     >
       <button
@@ -155,12 +155,12 @@ export function AccountTable({
   }
 
   return (
-    <div className="surface overflow-x-auto rounded-xl md:overflow-visible">
+    <div className="surface overflow-x-auto rounded-2xl md:overflow-visible">
       <table className="w-full border-separate border-spacing-0 text-left">
         <caption className="sr-only">账号清单，一共 {accounts.length} 个账号</caption>
-        <thead className="md:sticky md:top-14 md:z-10">
-          <tr className="bg-card">
-            <th scope="col" className="w-9 rounded-tl-xl px-3 py-2.5">
+        <thead className="md:sticky md:top-[68px] md:z-10">
+          <tr className="bg-card/95 backdrop-blur-md">
+            <th scope="col" className="w-10 rounded-tl-2xl px-3 py-3">
               <Checkbox
                 aria-label="全选（筛出来的那些）"
                 checked={allChecked ? true : someChecked ? "indeterminate" : false}
@@ -171,9 +171,9 @@ export function AccountTable({
             <SortHead label="状态" sortKey="state" sort={sort} onSort={toggleSort} />
             <SortHead label="积分" sortKey="remaining" sort={sort} onSort={toggleSort} className="w-[170px]" numeric />
             <SortHead label="套餐" sortKey="plan" sort={sort} onSort={toggleSort} />
-            <th scope="col" className="px-3 py-2.5 text-left text-[12px] font-medium text-muted-foreground">出口</th>
-            <th scope="col" className="px-3 py-2.5 text-left text-[12px] font-medium text-muted-foreground">今日签到</th>
-            <th scope="col" className="rounded-tr-xl px-3 py-2.5">
+            <th scope="col" className="px-3 py-3 text-left text-[11px] font-semibold uppercase tracking-[0.08em] text-muted-foreground">出口</th>
+            <th scope="col" className="px-3 py-3 text-left text-[11px] font-semibold uppercase tracking-[0.08em] text-muted-foreground">今日签到</th>
+            <th scope="col" className="rounded-tr-2xl px-3 py-3">
               <span className="sr-only">操作</span>
             </th>
           </tr>
@@ -240,7 +240,7 @@ function AccountRows({
         data-status={acc.status}
         data-state={acc.state}
         className={cn(
-          "row-press cursor-pointer border-t border-border/60 hover:bg-accent/60",
+          "row-press cursor-pointer border-t border-border/60 transition-colors hover:bg-accent/50",
           checked && "bg-brand-tint/40",
         )}
         onClick={(e) => {
@@ -248,7 +248,7 @@ function AccountRows({
           onOpen();
         }}
       >
-        <td className="px-3 py-2.5 align-middle">
+        <td className="px-3 py-3 align-middle">
           <Checkbox
             aria-label={`选 ${name}`}
             checked={checked}
@@ -256,26 +256,43 @@ function AccountRows({
             onClick={(e) => e.stopPropagation()}
           />
         </td>
-        <td className="max-w-[260px] px-3 py-2.5 align-middle">
-          <button
-            type="button"
-            className="block max-w-full truncate text-left text-[13px] font-medium hover:text-primary"
-            title={acc.name}
-            onClick={(e) => {
-              e.stopPropagation();
-              onOpen();
-            }}
-          >
-            {acc.name || "未命名"}
-          </button>
-          <span className="block truncate text-[11px] text-muted-foreground" title={acc.email}>
-            {acc.email ? clipMail(acc.email) : "没有邮箱"}
+        <td className="max-w-[280px] px-3 py-3 align-middle">
+          <span className="flex items-center gap-2.5">
+            <span
+              className={cn(
+                "grid h-8 w-8 shrink-0 place-items-center rounded-xl text-[12px] font-semibold",
+                acc.status === "active"
+                  ? "bg-good-soft text-good"
+                  : acc.status === "signed_out"
+                    ? "bg-warn-soft text-warn"
+                    : "bg-bad-soft text-bad",
+              )}
+              aria-hidden="true"
+            >
+              {(acc.name || acc.email || acc.id).slice(0, 1).toUpperCase()}
+            </span>
+            <span className="flex min-w-0 flex-col">
+              <button
+                type="button"
+                className="block max-w-full truncate text-left text-[13px] font-medium hover:text-primary"
+                title={acc.name}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onOpen();
+                }}
+              >
+                {acc.name || "未命名"}
+              </button>
+              <span className="block truncate text-[11px] text-muted-foreground" title={acc.email}>
+                {acc.email ? clipMail(acc.email) : "没有邮箱"}
+              </span>
+            </span>
           </span>
         </td>
-        <td className="whitespace-nowrap px-3 py-2.5 align-middle">
+        <td className="whitespace-nowrap px-3 py-3 align-middle">
           <Pill tone={statusTone(acc.status)}>{acc.status === "active" ? "正常" : acc.state}</Pill>
         </td>
-        <td className="whitespace-nowrap px-3 py-2.5 align-middle">
+        <td className="whitespace-nowrap px-3 py-3 align-middle">
           <CreditMeter
             hasAmounts={acc.has_amounts}
             remaining={acc.remaining}
@@ -284,7 +301,7 @@ function AccountRows({
             bar={acc.bar}
           />
         </td>
-        <td className="whitespace-nowrap px-3 py-2.5 align-middle">
+        <td className="whitespace-nowrap px-3 py-3 align-middle">
           <span className="block text-[13px]">
             {acc.plan || acc.window_model || <span className="text-muted-foreground">未知</span>}
           </span>
@@ -294,7 +311,7 @@ function AccountRows({
             </span>
           ) : null}
         </td>
-        <td className="max-w-[180px] whitespace-nowrap px-3 py-2.5 align-middle">
+        <td className="max-w-[180px] whitespace-nowrap px-3 py-3 align-middle">
           {acc.proxy_group ? (
             <span className="truncate text-[13px]">{acc.proxy_group}</span>
           ) : acc.proxy_url ? (
@@ -305,14 +322,14 @@ function AccountRows({
             <span className="text-muted-foreground">跟随全局</span>
           )}
         </td>
-        <td className="whitespace-nowrap px-3 py-2.5 align-middle">
+        <td className="whitespace-nowrap px-3 py-3 align-middle">
           {acc.checked_in ? (
             <Pill tone="good">已签 {acc.streak} 天</Pill>
           ) : (
             <Pill tone="muted">未签</Pill>
           )}
         </td>
-        <td className="whitespace-nowrap px-3 py-2.5 text-right align-middle">
+        <td className="whitespace-nowrap px-3 py-3 text-right align-middle">
           <span className="inline-flex items-center gap-0.5">
             {acc.needs_login ? (
               <Link
@@ -338,7 +355,7 @@ function AccountRows({
         <tr className={cn(checked && "bg-brand-tint/40")}>
           <td colSpan={8} className="px-3 pb-2 pt-0">
             <div
-              className="flex items-start gap-2 rounded-md bg-bad-soft px-2.5 py-1.5 text-[12px] leading-4 text-bad"
+              className="flex items-start gap-2 rounded-lg bg-bad-soft/80 px-3 py-2 text-[12px] leading-4 text-bad"
               title={acc.last_error}
             >
               <span className="shrink-0 font-medium">{acc.state}</span>

@@ -16,22 +16,22 @@ export function ImportRunsTable({ runs }: { runs: ImportRunView[] }) {
           <table className="w-full text-left">
             <caption className="sr-only">最近的导入</caption>
             <thead>
-              <tr className="border-t border-border/60 text-[12px] text-muted-foreground">
-                <th scope="col" className="px-4 py-2.5 font-medium">时间</th>
-                <th scope="col" className="px-4 py-2.5 font-medium">来源</th>
-                <th scope="col" className="px-4 py-2.5 text-right font-medium">成功</th>
-                <th scope="col" className="px-4 py-2.5 text-right font-medium">失败</th>
-                <th scope="col" className="px-4 py-2.5 font-medium">说明</th>
+              <tr className="border-t border-border/60 text-[11px] uppercase tracking-[0.08em] text-muted-foreground">
+                <th scope="col" className="px-4 py-3 font-semibold">时间</th>
+                <th scope="col" className="px-4 py-3 font-semibold">来源</th>
+                <th scope="col" className="px-4 py-3 text-right font-medium">成功</th>
+                <th scope="col" className="px-4 py-3 text-right font-medium">失败</th>
+                <th scope="col" className="px-4 py-3 font-semibold">说明</th>
               </tr>
             </thead>
             <tbody>
               {runs.map((r) => (
-                <tr key={r.id} className="border-t border-border/60">
-                  <td className="whitespace-nowrap px-4 py-2.5 text-[12px] text-muted-foreground">{dateTime(r.started_at)}</td>
-                  <td className="px-4 py-2.5 text-[13px]">{r.source}</td>
-                  <td className="num px-4 py-2.5 text-right text-[13px] text-good">{r.ok}</td>
-                  <td className="num px-4 py-2.5 text-right text-[13px] text-bad">{r.failed}</td>
-                  <td className="max-w-[360px] px-4 py-2.5 text-[12px]">
+                <tr key={r.id} className="border-t border-border/60 transition-colors hover:bg-accent/50">
+                  <td className="whitespace-nowrap px-4 py-3 text-[12px] text-muted-foreground">{dateTime(r.started_at)}</td>
+                  <td className="px-4 py-3 text-[13px]">{r.source}</td>
+                  <td className="num px-4 py-3 text-right text-[13px] text-good">{r.ok}</td>
+                  <td className="num px-4 py-3 text-right text-[13px] text-bad">{r.failed}</td>
+                  <td className="max-w-[360px] px-4 py-3 text-[12px]">
                     {r.whole ? (
                       <span className="flex items-start gap-2">
                         <Pill tone="bad">整趟</Pill>

@@ -20,25 +20,39 @@ export type StatCardProps = {
 export function StatCard({ label, icon: Icon, value, unit, foot, tone = "plain", to, loading }: StatCardProps) {
   const body = (
     <>
-      <span className="flex items-center gap-1.5 text-[12px] font-medium text-muted-foreground">
-        <Icon className="h-3.5 w-3.5" aria-hidden="true" />
-        <span>{label}</span>
-      </span>
-      {loading ? (
-        <Skeleton className="my-1 h-7 w-24 rounded-md" />
-      ) : (
-        <span className="flex items-baseline gap-1 text-[22px] font-semibold leading-8 tracking-tight">
-          <span className="num">{value}</span>
-          {unit ? <span className="text-[12px] font-normal text-muted-foreground">{unit}</span> : null}
+      {tone === "warn" ? (
+        <span
+          className="pointer-events-none absolute -right-10 -top-12 h-32 w-32 rounded-full bg-warn opacity-15 blur-2xl"
+          aria-hidden="true"
+        />
+      ) : null}
+      <span className="flex items-start justify-between gap-3">
+        <span className="flex min-w-0 flex-col">
+          <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">{label}</span>
+          {loading ? (
+            <Skeleton className="mt-2 h-8 w-24 rounded-lg" />
+          ) : (
+            <span className="mt-2 flex items-baseline gap-1.5">
+              <span className="num text-[28px] font-semibold leading-none tracking-[-0.04em]">{value}</span>
+              {unit ? <span className="text-[12px] font-medium text-muted-foreground">{unit}</span> : null}
+            </span>
+          )}
         </span>
-      )}
-      {foot ? <span className="block text-[12px] leading-4 text-muted-foreground">{foot}</span> : null}
+        <span className={cn("tile h-10 w-10 shrink-0 rounded-xl", tone === "warn" && "!bg-warn-soft !text-warn")}>
+          <Icon className="h-[18px] w-[18px]" aria-hidden="true" />
+        </span>
+      </span>
+      {foot ? (
+        <span className="mt-1 block border-t border-border/60 pt-2.5 text-[12px] leading-4 text-muted-foreground">
+          {foot}
+        </span>
+      ) : null}
     </>
   );
 
   const cls = cn(
-    "surface lift group flex flex-col gap-1 rounded-xl p-3.5",
-    tone === "warn" && "ring-1 ring-warn/30",
+    "surface lift group relative flex flex-col overflow-hidden rounded-2xl p-4",
+    tone === "warn" && "ring-1 ring-warn/25",
   );
   if (to) {
     return (

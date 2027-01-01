@@ -36,11 +36,11 @@ export function ImportUploader({
   const tooMany = lines > textLines;
 
   return (
-    <div className="grid grid-cols-1 gap-2 lg:grid-cols-2">
+    <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
       <Panel>
         <PanelHead icon={Upload} title="上传文件" />
         <form
-          className="flex flex-col gap-2 px-4 pb-4"
+          className="flex flex-col gap-2.5 px-5 pb-5"
           onSubmit={(e) => {
             e.preventDefault();
             if (!file || busy) return;
@@ -56,7 +56,7 @@ export function ImportUploader({
               id="import-file"
               type="file"
               accept=".txt,.json"
-              className="h-8 flex-1 file:mr-2 file:rounded file:border-0 file:bg-secondary file:px-2 file:py-0.5 file:text-[12px] file:text-secondary-foreground"
+              className="h-9 flex-1 file:mr-2.5 file:rounded-md file:border-0 file:bg-secondary file:px-2.5 file:py-1 file:text-[12px] file:text-secondary-foreground"
               onChange={(e) => setFile(e.target.files?.[0] ?? null)}
               disabled={busy}
             />
@@ -84,7 +84,7 @@ export function ImportUploader({
           }
         />
         <form
-          className="flex flex-col gap-2 px-4 pb-4"
+          className="flex flex-col gap-2.5 px-5 pb-5"
           onSubmit={(e) => {
             e.preventDefault();
             if (busy || tooMany || lines === 0) return;

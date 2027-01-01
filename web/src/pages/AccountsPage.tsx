@@ -206,10 +206,12 @@ export function AccountsPage() {
     <motion.div
       initial={{ opacity: 0, y: 6 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.18, ease: "easeOut" }}
-      className="flex flex-col gap-3"
+      transition={{ duration: 0.2, ease: "easeOut" }}
+      className="flex flex-col gap-4"
     >
       <PageHeader
+        eyebrow="号池"
+        title="账号"
         lead="网关后面站着的每一个账号。出口、签到、积分都在这一页上改。"
         actions={
           <>
@@ -252,7 +254,7 @@ export function AccountsPage() {
       />
 
       {run?.running ? (
-        <div className="surface flex items-center gap-3 rounded-xl px-4 py-2.5" role="status" aria-live="polite">
+        <div className="surface flex items-center gap-3 rounded-2xl px-4 py-3" role="status" aria-live="polite">
           <span className="text-[12px] font-medium">正在补签…</span>
           <Progress value={run.total ? (run.done / run.total) * 100 : 0} className="h-1.5 flex-1" />
           <span className="num text-[12px] text-muted-foreground">
@@ -261,9 +263,9 @@ export function AccountsPage() {
         </div>
       ) : null}
 
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="surface flex flex-wrap items-center gap-2.5 rounded-2xl p-2.5">
         <div className="relative w-full max-w-xs">
-          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
           <Input
             ref={searchRef}
             type="search"
@@ -278,10 +280,10 @@ export function AccountsPage() {
             placeholder="筛账号：邮箱、标签、ID 都行"
             aria-label="筛账号：邮箱、标签、ID 都行"
             autoComplete="off"
-            className="h-8 pl-8"
+            className="h-9 border-transparent bg-muted/60 pl-9 shadow-none focus-visible:border-ring focus-visible:bg-card"
           />
         </div>
-        <div className="flex flex-wrap items-center gap-1" role="group" aria-label="按状态筛选">
+        <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="按状态筛选">
           {CHIPS.map((c) => {
             const on = status === c.status;
             return (
@@ -291,19 +293,19 @@ export function AccountsPage() {
                 aria-pressed={on}
                 onClick={() => setStatus(c.status)}
                 className={cn(
-                  "inline-flex h-7 items-center gap-1.5 rounded-full px-3 text-[12px] font-medium transition-colors",
+                  "inline-flex h-8 items-center gap-1.5 rounded-full px-3.5 text-[12px] font-medium transition-colors",
                   on
-                    ? "bg-primary text-primary-foreground shadow-sm"
-                    : "bg-card text-muted-foreground shadow-[var(--shadow-card)] hover:text-foreground",
+                    ? "bg-primary text-primary-foreground shadow-[0_6px_16px_-8px_color-mix(in_srgb,var(--primary)_75%,transparent)]"
+                    : "bg-card/60 text-muted-foreground shadow-[inset_0_0_0_1px_var(--border)] hover:bg-card hover:text-foreground",
                 )}
               >
                 <span>{c.label}</span>
-                <span className="num text-[11px] opacity-80">{data[c.countKey]}</span>
+                <span className="num text-[11px] opacity-75">{data[c.countKey]}</span>
               </button>
             );
           })}
         </div>
-        <span className="ml-auto text-[12px] text-muted-foreground" role="status" aria-live="polite">
+        <span className="ml-auto pr-1.5 text-[12px] text-muted-foreground" role="status" aria-live="polite">
           {visible.length === data.total_count ? `${data.total_count} 个账号` : `筛出 ${visible.length} / ${data.total_count} 个`}
         </span>
       </div>

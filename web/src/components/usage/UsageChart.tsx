@@ -19,10 +19,10 @@ function DayTip({ active, payload }: TipProps) {
   const p = payload?.[0]?.payload;
   if (!active || !p) return null;
   return (
-    <div className="glass-pop rounded-lg px-3 py-2 text-[12px]">
-      <div className="font-medium text-foreground">{p.day}</div>
-      <div className="num text-muted-foreground">
-        用了 <span className="font-medium text-foreground">{whole(p.used)}</span> 分
+    <div className="glass-pop rounded-xl px-3.5 py-2.5 text-[12px]">
+      <div className="text-[11px] font-medium uppercase tracking-[0.08em] text-muted-foreground">{p.day}</div>
+      <div className="num mt-0.5 text-muted-foreground">
+        用了 <span className="text-[14px] font-semibold text-foreground">{whole(p.used)}</span> 分
         <span className="mx-1.5 opacity-50">·</span>
         {p.accounts} 个号
       </div>
@@ -39,7 +39,7 @@ export function UsageChart({
   points,
   selectedDay,
   onPickDay,
-  height = 220,
+  height = 260,
 }: {
   points: UsageDayPoint[];
   selectedDay: string | null;
@@ -60,11 +60,12 @@ export function UsageChart({
         >
           <defs>
             <linearGradient id="usage-fill" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="var(--primary)" stopOpacity={0.28} />
-              <stop offset="100%" stopColor="var(--primary)" stopOpacity={0.02} />
+              <stop offset="0%" stopColor="var(--primary)" stopOpacity={0.32} />
+              <stop offset="55%" stopColor="var(--primary)" stopOpacity={0.1} />
+              <stop offset="100%" stopColor="var(--primary)" stopOpacity={0} />
             </linearGradient>
           </defs>
-          <CartesianGrid stroke="var(--border)" strokeDasharray="3 3" vertical={false} />
+          <CartesianGrid stroke="var(--border)" strokeDasharray="3 3" strokeOpacity={0.6} vertical={false} />
           <XAxis
             dataKey="day"
             tickFormatter={shortDay}
@@ -88,10 +89,10 @@ export function UsageChart({
             type="monotone"
             dataKey="used"
             stroke="var(--primary)"
-            strokeWidth={2}
+            strokeWidth={2.25}
             fill="url(#usage-fill)"
             dot={false}
-            activeDot={{ r: 4, strokeWidth: 0, fill: "var(--primary)" }}
+            activeDot={{ r: 4.5, strokeWidth: 2, stroke: "var(--card)", fill: "var(--primary)" }}
             isAnimationActive
             animationDuration={450}
             name="消耗"

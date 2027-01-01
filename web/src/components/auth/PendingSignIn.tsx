@@ -10,11 +10,11 @@ import { safeURL } from "@/lib/format";
 export function PendingSignIn({ pending, waiting }: { pending: PendingSignin; waiting: boolean }) {
   const href = safeURL(pending.url);
   return (
-    <div className="rounded-xl bg-brand-tint p-4 text-brand-tint-ink" role="status">
-      <h2 className="text-[13px] font-semibold">还差一步</h2>
-      <p className="mt-1.5 text-[13px] leading-6">
+    <div className="rounded-2xl bg-brand-tint p-5 text-brand-tint-ink shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--primary)_22%,transparent)]" role="status">
+      <h2 className="text-[14px] font-semibold">还差一步</h2>
+      <p className="mt-2 text-[13px] leading-7">
         把验证码{" "}
-        <strong className="num mx-1 rounded-md bg-card px-2 py-0.5 text-[15px] tracking-widest text-foreground shadow-[var(--shadow-card)]">
+        <strong className="num mx-1 rounded-lg bg-card px-2.5 py-1 text-[16px] tracking-widest text-foreground shadow-[var(--shadow-card)]">
           {pending.user_code}
         </strong>{" "}
         填到{" "}

@@ -155,7 +155,7 @@
 :root,
 [data-theme="light"] {
   color-scheme: light;
-  --radius: 0.5rem;
+  --radius: 0.75rem;
 
   --background: #f6f7f8;
   --foreground: #0f1218;
@@ -183,6 +183,8 @@
   --brand-tint-ink: var(--brand-soft-ink);
   --brand-glow: color-mix(in srgb, var(--brand) 11%, transparent);
   --brand-glow-2: color-mix(in srgb, var(--brand-2) 9%, transparent);
+  --brand-glow-strong: color-mix(in srgb, var(--brand) 22%, transparent);
+  --brand-glow-2-strong: color-mix(in srgb, var(--brand-2) 18%, transparent);
 
   --good: #17794a;
   --good-soft: #e7f5ee;
@@ -202,43 +204,47 @@
 
   --glass-bg: color-mix(in srgb, var(--card) 74%, transparent);
   --glass-pop-bg: color-mix(in srgb, var(--card) 88%, transparent);
-  --glass-border: color-mix(in srgb, var(--border) 85%, transparent);
+  --glass-border: color-mix(in srgb, var(--foreground) 9%, transparent);
 
-  --shadow-card: 0 1px 2px rgba(16, 24, 40, 0.04),
-    0 8px 24px -12px rgba(16, 24, 40, 0.18);
-  --shadow-lift: 0 1px 2px rgba(16, 24, 40, 0.05),
-    0 10px 24px -12px rgba(16, 24, 40, 0.26);
-  --shadow-pop: 0 2px 6px rgba(16, 24, 40, 0.06),
-    0 18px 44px -16px rgba(16, 24, 40, 0.32);
+  --shadow-card: 0 1px 1px rgba(16, 24, 40, 0.03),
+    0 4px 10px -4px rgba(16, 24, 40, 0.06),
+    0 18px 40px -24px rgba(16, 24, 40, 0.22);
+  --shadow-lift: 0 1px 1px rgba(16, 24, 40, 0.04),
+    0 8px 18px -8px rgba(16, 24, 40, 0.1),
+    0 26px 52px -24px rgba(16, 24, 40, 0.28);
+  --shadow-pop: 0 2px 6px rgba(16, 24, 40, 0.05),
+    0 28px 64px -20px rgba(16, 24, 40, 0.35);
 }
 
 [data-theme="dark"] {
   color-scheme: dark;
 
-  --background: #0a0e14;
-  --foreground: #e8edf4;
-  --card: #121821;
-  --card-foreground: #e8edf4;
-  --popover: #141b25;
-  --popover-foreground: #e8edf4;
-  --secondary: #1a212b;
-  --secondary-foreground: #e8edf4;
-  --muted: #1a212b;
+  --background: #080b11;
+  --foreground: #e9eef6;
+  --card: #0f141d;
+  --card-foreground: #e9eef6;
+  --popover: #131a24;
+  --popover-foreground: #e9eef6;
+  --secondary: #171e29;
+  --secondary-foreground: #e9eef6;
+  --muted: #161d27;
   --muted-foreground: #a5b0be;
-  --accent: #1f2733;
-  --accent-foreground: #e8edf4;
+  --accent: #1c2431;
+  --accent-foreground: #e9eef6;
   --destructive: #ff7b72;
   --destructive-foreground: #1a0d0d;
-  --border: #222c38;
-  --input: #687382;
+  --border: #1f2835;
+  --input: #6b7787;
 
   --primary: var(--brand-bright);
   --primary-foreground: var(--brand-bright-ink);
   --ring: var(--brand-bright);
   --brand-tint: var(--brand-soft-dark);
   --brand-tint-ink: var(--brand-soft-dark-ink);
-  --brand-glow: color-mix(in srgb, var(--brand-bright) 13%, transparent);
-  --brand-glow-2: color-mix(in srgb, var(--brand-2) 10%, transparent);
+  --brand-glow: color-mix(in srgb, var(--brand-bright) 11%, transparent);
+  --brand-glow-2: color-mix(in srgb, var(--brand-2) 9%, transparent);
+  --brand-glow-strong: color-mix(in srgb, var(--brand-bright) 26%, transparent);
+  --brand-glow-2-strong: color-mix(in srgb, var(--brand-2) 20%, transparent);
 
   --good: #4fc98c;
   --good-soft: #10291c;
@@ -247,7 +253,7 @@
   --bad: #ff7b72;
   --bad-soft: #2e1618;
 
-  --rail-bg: rgba(6, 9, 13, 0.7);
+  --rail-bg: rgba(7, 10, 15, 0.72);
   --rail-line: rgba(255, 255, 255, 0.06);
   --rail-text: #8f9aa8;
   --rail-text-hi: #eef2f7;
@@ -259,11 +265,12 @@
   --glass-border: color-mix(in srgb, var(--border) 90%, transparent);
 
   /* 深色下没有光，影子看不见：卡片靠一圈极淡的内描边浮起来。 */
-  --shadow-card: 0 0 0 1px rgba(255, 255, 255, 0.06);
+  --shadow-card: 0 0 0 1px rgba(255, 255, 255, 0.055),
+    0 10px 30px -18px rgba(0, 0, 0, 0.8);
   --shadow-lift: 0 0 0 1px rgba(255, 255, 255, 0.1),
-    0 12px 28px -12px rgba(0, 0, 0, 0.75);
+    0 18px 40px -18px rgba(0, 0, 0, 0.85);
   --shadow-pop: 0 0 0 1px rgba(255, 255, 255, 0.08),
-    0 22px 48px -18px rgba(0, 0, 0, 0.9);
+    0 28px 64px -20px rgba(0, 0, 0, 0.92);
 }
 
 /* ------------------------------------------------------------ 底子 */
@@ -375,17 +382,124 @@ button:not(:disabled):not([data-static]):active,
   transform: translateY(0) scale(0.995);
 }
 
-/* 内容区的一块：实体底色，靠底色差和一圈影子浮起来，不画边框。 */
+/* 内容区的一块：实体底色，顶上一点高光，靠底色差和一圈影子浮起来，不画边框。 */
 .surface {
-  background: var(--card);
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--foreground) 2.4%, var(--card)), var(--card) 34%);
   box-shadow: var(--shadow-card);
+}
+
+/* 头顶那块主卡：强调色的两团柔光打进卡片里。 */
+.hero {
+  position: relative;
+  overflow: hidden;
+  border-radius: calc(var(--radius) + 12px);
+  background:
+    radial-gradient(120% 150% at 0% 0%, color-mix(in srgb, var(--brand) 17%, transparent), transparent 56%),
+    radial-gradient(90% 130% at 100% 0%, color-mix(in srgb, var(--brand-2) 15%, transparent), transparent 60%),
+    linear-gradient(180deg, color-mix(in srgb, var(--foreground) 2.4%, var(--card)), var(--card));
+  box-shadow: var(--shadow-lift);
+}
+
+/* 极光：三团跟着强调色走的柔光，慢慢飘。垫在所有东西后面。 */
+.aurora {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+.aurora span {
+  position: absolute;
+  display: block;
+  border-radius: 9999px;
+}
+.aurora .a1 {
+  width: 900px;
+  height: 680px;
+  left: -220px;
+  top: -300px;
+  background: radial-gradient(closest-side, var(--brand-glow-strong), transparent 72%);
+  animation: aurora-a 26s ease-in-out infinite alternate;
+}
+.aurora .a2 {
+  width: 820px;
+  height: 620px;
+  right: -260px;
+  top: -240px;
+  background: radial-gradient(closest-side, var(--brand-glow-2-strong), transparent 72%);
+  animation: aurora-b 32s ease-in-out infinite alternate;
+}
+.aurora .a3 {
+  width: 760px;
+  height: 560px;
+  left: 34%;
+  bottom: -380px;
+  background: radial-gradient(closest-side, var(--brand-glow-strong), transparent 74%);
+  animation: aurora-c 38s ease-in-out infinite alternate;
+}
+@keyframes aurora-a {
+  from { transform: translate3d(0, 0, 0) scale(1); }
+  to { transform: translate3d(90px, 60px, 0) scale(1.12); }
+}
+@keyframes aurora-b {
+  from { transform: translate3d(0, 0, 0) scale(1.08); }
+  to { transform: translate3d(-80px, 70px, 0) scale(1); }
+}
+@keyframes aurora-c {
+  from { transform: translate3d(0, 0, 0) scale(1); }
+  to { transform: translate3d(-110px, -50px, 0) scale(1.15); }
+}
+
+/* 小标题：字距拉开，像刊物上的眉题。 */
+.eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--muted-foreground);
+}
+
+/* 图标底托：强调色的淡底 + 一圈同色系的内描边。 */
+.tile {
+  display: grid;
+  place-items: center;
+  border-radius: calc(var(--radius) + 1px);
+  background: var(--brand-tint);
+  color: var(--brand-tint-ink);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 14%, transparent);
+}
+
+/* 状态点外面那圈呼吸的晕。 */
+.pulse-dot {
+  position: relative;
+  display: inline-flex;
+  width: 6px;
+  height: 6px;
+}
+.pulse-dot::before {
+  content: "";
+  position: absolute;
+  inset: -3px;
+  border-radius: 9999px;
+  background: currentColor;
+  opacity: 0.35;
+  animation: pulse-ring 2.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+@keyframes pulse-ring {
+  0% { transform: scale(0.5); opacity: 0.5; }
+  70% { transform: scale(1.6); opacity: 0; }
+  100% { transform: scale(1.6); opacity: 0; }
 }
 
 /* 玻璃浮层。 */
 .glass {
   background: var(--glass-bg);
-  -webkit-backdrop-filter: blur(14px) saturate(1.6);
-  backdrop-filter: blur(14px) saturate(1.6);
+  -webkit-backdrop-filter: blur(18px) saturate(1.7);
+  backdrop-filter: blur(18px) saturate(1.7);
 }
 
 /* 浮在内容之上的：对话框、抽屉、命令面板、气泡、提示条。 */
@@ -396,11 +510,18 @@ button:not(:disabled):not([data-static]):active,
   box-shadow: var(--shadow-pop);
 }
 
-/* 侧栏那一条深色玻璃。 */
+/* 侧栏那一条深色玻璃：顶上一团强调色的光，越往下越沉。 */
 .rail {
-  background: var(--rail-bg);
-  -webkit-backdrop-filter: blur(18px) saturate(1.5);
-  backdrop-filter: blur(18px) saturate(1.5);
+  background:
+    radial-gradient(120% 60% at 0% 0%, color-mix(in srgb, var(--brand) 18%, transparent), transparent 60%),
+    linear-gradient(180deg, rgba(15, 19, 27, 0.97), rgba(8, 11, 16, 0.96));
+  -webkit-backdrop-filter: blur(22px) saturate(1.5);
+  backdrop-filter: blur(22px) saturate(1.5);
+}
+[data-theme="dark"] .rail {
+  background:
+    radial-gradient(120% 60% at 0% 0%, color-mix(in srgb, var(--brand-bright) 15%, transparent), transparent 60%),
+    linear-gradient(180deg, rgba(14, 18, 27, 0.84), rgba(6, 9, 13, 0.8));
 }
 
 /* 骨架屏：不是一明一暗的呼吸，是一道从左扫到右的光。
@@ -451,6 +572,17 @@ button:not(:disabled):not([data-static]):active,
   }
 }
 
+/* 换页：内容往上浮一点。 */
+.page-in {
+  animation: page-in 0.3s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+@keyframes page-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
 /* 表格里能点的行：hover 亮一下，按下压一下。 */
 .row-press {
   transition:
@@ -478,7 +610,9 @@ button:not(:disabled):not([data-static]):active,
   .row-press:active {
     transform: none !important;
   }
-  .shimmer::after {
+  .shimmer::after,
+  .aurora span,
+  .pulse-dot::before {
     animation: none !important;
   }
 }

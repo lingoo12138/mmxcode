@@ -1,4 +1,4 @@
-import { PanelLeftClose, PanelLeftOpen, Plug } from "lucide-react";
+import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { NavLink } from "react-router-dom";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useOverview } from "@/lib/queries";
@@ -10,11 +10,11 @@ export function SidebarNav({ collapsed = false, onNavigate }: { collapsed?: bool
   const { data } = useOverview();
 
   return (
-    <nav className="flex flex-1 flex-col gap-4 overflow-y-auto px-2 py-1" aria-label="主导航">
+    <nav className="flex flex-1 flex-col gap-5 overflow-y-auto px-3 py-2" aria-label="主导航">
       {NAV_GROUPS.map((group) => (
         <div key={group.title} className="flex flex-col gap-0.5">
           {!collapsed ? (
-            <p className="px-2 pb-1 pt-2 text-[11px] font-medium uppercase tracking-wider text-rail-text/70">
+            <p className="px-3 pb-1.5 text-[10px] font-semibold uppercase tracking-[0.18em] text-rail-text/60">
               {group.title}
             </p>
           ) : (
@@ -30,19 +30,37 @@ export function SidebarNav({ collapsed = false, onNavigate }: { collapsed?: bool
                 onClick={onNavigate}
                 className={({ isActive }) =>
                   cn(
-                    "group flex h-[34px] items-center gap-2.5 rounded-md px-2.5 text-[13px] font-medium outline-none transition-colors focus-visible:ring-1 focus-visible:ring-rail-text-hi",
+                    "group relative flex h-9 items-center gap-2.5 rounded-xl px-3 text-[13px] font-medium outline-none transition-colors focus-visible:ring-1 focus-visible:ring-rail-text-hi",
                     collapsed && "justify-center px-0",
                     isActive
-                      ? "bg-rail-current text-rail-text-hi"
+                      ? "bg-rail-current text-rail-text-hi shadow-[inset_0_0_0_1px_rgba(255,255,255,0.06)]"
                       : "text-rail-text hover:bg-rail-hover hover:text-rail-text-hi",
                   )
                 }
               >
-                <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-                {!collapsed ? <span className="flex-1 truncate">{item.label}</span> : null}
-                {!collapsed && item.to === "/accounts" && data ? (
-                  <span className="num text-[11px] tabular-nums text-rail-text/80">{data.total}</span>
-                ) : null}
+                {({ isActive }) => (
+                  <>
+                    {isActive ? (
+                      <span
+                        className="absolute left-0 top-1/2 h-4 w-[3px] -translate-y-1/2 rounded-full bg-[var(--brand-bright)]"
+                        aria-hidden="true"
+                      />
+                    ) : null}
+                    <Icon
+                      className={cn(
+                        "h-4 w-4 shrink-0 transition-colors",
+                        isActive ? "text-[var(--brand-bright)]" : "opacity-80 group-hover:opacity-100",
+                      )}
+                      aria-hidden="true"
+                    />
+                    {!collapsed ? <span className="flex-1 truncate">{item.label}</span> : null}
+                    {!collapsed && item.to === "/accounts" && data ? (
+                      <span className="num rounded-full bg-white/[0.07] px-1.5 py-px text-[10px] tabular-nums text-rail-text/90">
+                        {data.total}
+                      </span>
+                    ) : null}
+                  </>
+                )}
               </NavLink>
             );
             if (!collapsed) return link;
@@ -67,51 +85,73 @@ export function Sidebar({
   collapsed: boolean;
   onToggle: () => void;
 }) {
+  const { data } = useOverview();
   return (
     <aside
       className={cn(
         "rail fixed inset-y-0 left-0 z-40 hidden flex-col md:flex",
         "transition-[width] duration-200 ease-out",
-        collapsed ? "w-14" : "w-52",
+        collapsed ? "w-14" : "w-56",
       )}
     >
       <NavLink
         to="/"
         className={cn(
-          "flex h-14 items-center gap-2 px-3 outline-none",
+          "flex h-16 items-center gap-3 px-4 outline-none",
           collapsed && "justify-center px-0",
         )}
         title="mmxcode"
       >
-        <span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-primary text-[12px] font-bold text-primary-foreground shadow-sm">
+        <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-[linear-gradient(135deg,var(--brand),var(--brand-2))] text-[13px] font-bold text-white shadow-[0_6px_18px_-6px_var(--brand-glow-strong),inset_0_1px_0_rgba(255,255,255,0.25)]">
           mx
         </span>
         {!collapsed ? (
-          <span className="text-[14px] font-semibold tracking-tight text-rail-text-hi">mmxcode</span>
-        ) : null}
-      </NavLink>
-      <SidebarNav collapsed={collapsed} />
-      <div className="flex items-center justify-between gap-2 border-t border-rail-line px-3 py-3">
-        {!collapsed ? (
-          <span className="flex items-center gap-1.5 text-[12px] text-rail-text">
-            <Plug className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>网关在跑</span>
-            <span className="ml-0.5 h-1.5 w-1.5 rounded-full bg-good" aria-hidden="true" />
+          <span className="flex min-w-0 flex-col leading-tight">
+            <span className="text-[15px] font-semibold tracking-tight text-rail-text-hi">mmxcode</span>
+            <span className="text-[10px] font-medium uppercase tracking-[0.18em] text-rail-text/70">控制台</span>
           </span>
         ) : null}
-        <button
-          type="button"
-          onClick={onToggle}
-          aria-expanded={!collapsed}
-          aria-label={collapsed ? "摊开侧栏" : "收起侧栏"}
-          title={collapsed ? "摊开侧栏" : "收起侧栏"}
-          className={cn(
-            "inline-flex h-7 w-7 items-center justify-center rounded-md text-rail-text hover:bg-rail-hover hover:text-rail-text-hi",
-            collapsed && "mx-auto",
-          )}
-        >
-          {collapsed ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
-        </button>
+      </NavLink>
+
+      <SidebarNav collapsed={collapsed} />
+
+      <div className="border-t border-rail-line p-3">
+        {!collapsed ? (
+          <div className="rounded-xl bg-white/[0.045] px-3 py-2.5 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.05)]">
+            <div className="flex items-center justify-between gap-2">
+              <span className="flex items-center gap-2 text-[12px] font-medium text-rail-text-hi">
+                <span className="pulse-dot text-[var(--good)]" aria-hidden="true">
+                  <span className="h-1.5 w-1.5 rounded-full bg-current" />
+                </span>
+                网关在跑
+              </span>
+              <button
+                type="button"
+                onClick={onToggle}
+                aria-expanded={!collapsed}
+                aria-label="收起侧栏"
+                title="收起侧栏"
+                className="inline-flex h-6 w-6 items-center justify-center rounded-md text-rail-text hover:bg-rail-hover hover:text-rail-text-hi"
+              >
+                <PanelLeftClose className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            <p className="mt-1 pl-3.5 text-[11px] text-rail-text/70">
+              {data ? `${data.active} 个号在线 · ${data.total} 个号在册` : "网关在跑"}
+            </p>
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={onToggle}
+            aria-expanded={!collapsed}
+            aria-label="摊开侧栏"
+            title="摊开侧栏"
+            className="mx-auto flex h-9 w-9 items-center justify-center rounded-xl text-rail-text hover:bg-rail-hover hover:text-rail-text-hi"
+          >
+            <PanelLeftOpen className="h-4 w-4" />
+          </button>
+        )}
       </div>
     </aside>
   );

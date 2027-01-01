@@ -11,6 +11,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { apiDelete, apiGet, apiPatch, apiPost, outcomeWords, type AccountSnapshot, type AccountView, type CheckinResult, type GroupBrief } from "@/lib/api";
 import { who } from "@/lib/format";
+import { cn } from "@/lib/utils";
 
 const GLOBAL = "__global__";
 
@@ -144,13 +145,24 @@ export function AccountDrawer({
     <>
       <Sheet open onOpenChange={onOpenChange}>
         <SheetContent side="right" className="glass-pop flex w-full flex-col gap-0 border-0 p-0 sm:max-w-md">
-          <SheetHeader className="px-5 pb-3 pt-5 text-left">
-            <SheetTitle className="truncate text-[15px]">{who(account.name, account.email, account.id)}</SheetTitle>
-            <SheetDescription className="truncate text-[12px]">{account.email || account.id}</SheetDescription>
+          <SheetHeader className="flex-row items-center gap-3 px-5 pb-4 pt-5 text-left">
+            <span
+              className={cn(
+                "grid h-10 w-10 shrink-0 place-items-center rounded-xl text-[14px] font-semibold",
+                account.status === "active" ? "bg-good-soft text-good" : account.status === "signed_out" ? "bg-warn-soft text-warn" : "bg-bad-soft text-bad",
+              )}
+              aria-hidden="true"
+            >
+              {(account.name || account.email || "?").trim().slice(0, 1).toUpperCase()}
+            </span>
+            <span className="flex min-w-0 flex-col gap-0.5">
+              <SheetTitle className="truncate text-[16px] tracking-tight">{who(account.name, account.email, account.id)}</SheetTitle>
+              <SheetDescription className="truncate text-[12px]">{account.email || account.id}</SheetDescription>
+            </span>
           </SheetHeader>
 
           <div className="flex flex-1 flex-col gap-4 overflow-y-auto px-5 pb-4">
-            <dl className="grid grid-cols-[72px_1fr] gap-x-3 gap-y-2 text-[12px]">
+            <dl className="grid grid-cols-[72px_1fr] gap-x-3 gap-y-2 rounded-2xl bg-muted/50 px-4 py-3.5 text-[12px]">
               {rows.map(([k, v]) => (
                 <div key={k} className="contents">
                   <dt className="text-muted-foreground">{k}</dt>
@@ -160,14 +172,14 @@ export function AccountDrawer({
             </dl>
 
             {account.last_error ? (
-              <div className="rounded-lg bg-bad-soft px-3 py-2 text-[12px] leading-5 text-bad" role="note">
+              <div className="rounded-xl bg-bad-soft px-3.5 py-2.5 text-[12px] leading-5 text-bad" role="note">
                 <span className="mr-1.5 font-medium">上次为什么</span>
                 <span className="break-all">{account.last_error}</span>
               </div>
             ) : null}
 
             <div className="flex flex-col gap-1.5">
-              <Label htmlFor="drawer-name">标签</Label>
+              <Label htmlFor="drawer-name" className="text-[12px] text-muted-foreground">标签</Label>
               <div className="flex gap-2">
                 <Input id="drawer-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="给这个号起个名字" />
                 <Button size="sm" variant="outline" className="h-9 shrink-0" onClick={() => void saveName()} disabled={busy !== null}>
@@ -178,7 +190,7 @@ export function AccountDrawer({
             </div>
 
             <div className="flex flex-col gap-1.5">
-              <Label htmlFor="drawer-group">出口</Label>
+              <Label htmlFor="drawer-group" className="text-[12px] text-muted-foreground">出口</Label>
               <Select value={group} onValueChange={setGroup}>
                 <SelectTrigger id="drawer-group" aria-label="出口组">
                   <SelectValue placeholder="选一个出口组" />
